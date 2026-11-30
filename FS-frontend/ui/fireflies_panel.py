@@ -1,12 +1,15 @@
-"""Ingest page, Section 1: Fireflies account (plan 14.2)."""
+"""Ingest page, Fireflies card (plan 14.2)."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import streamlit as st
 from services import fireflies_api
+from ui.components import pill_html
 from ui.state import known_projects, load_meetings, register_project
+from utils.formatting import esc
 
 NO_PROJECT = "No project"
 ADD_NEW = "Add new project…"
@@ -39,10 +42,9 @@ def status_lines(status: dict[str, Any]) -> list[str]:
     outcome = result.get("outcome")
     lines: list[str] = []
     when = fmt_dt(result.get("finished_at"))
-    counts = (
-        f"{result.get('new_or_updated', 0)} queued for ingestion, {result.get('unchanged', 0)} unchanged, "
-        f"{result.get('skipped_other_account', 0)} skipped because another account owns the meeting"
-    )
+    counts = f"{result.get('new_or_updated', 0)} queued for ingestion, {result.get('unchanged', 0)} unchanged"
+    if int(result.get("skipped_other_account") or 0) > 0:
+        counts += f", {result['skipped_other_account']} skipped because another account owns the meeting"
     if int(result.get("restored") or 0) > 0:
         counts += f", {result['restored']} brought back"
     if outcome == "completed":
@@ -88,17 +90,28 @@ def _error(res: dict[str, Any]) -> None:
     st.error(res.get("error") or "Something went wrong.")
 
 
+def _header(state: str, detail: str = "") -> None:
+    """Card title with the connection state as a pill: Not connected, Connected or Syncing."""
+    tone = {"Connected": "good", "Syncing": "accent"}.get(state, "neutral")
+    sub = f'<div class="section-sub">{esc(detail)}</div>' if detail else ""
+    st.markdown(
+        f'<div class="section-title">Fireflies {pill_html(state, tone)}</div>{sub}', unsafe_allow_html=True
+    )
+
+
 def _render_not_linked(projects: list[str]) -> None:
     n = _form_n()
+    _header("Not connected", "Link your Fireflies account to bring in every meeting it can see.")
     st.link_button("Get my API key", KEY_URL, icon=":material/key:")
     st.caption("Log in to Fireflies, copy the API key on that page, paste it here.")
+    key_col, pw_col = st.columns(2)
+    api_key = key_col.text_input("Fireflies API key", type="password", key=f"ff_api_key_{n}")
+    password = pw_col.text_input("Your platform password", type="password", key=f"ff_password_{n}")
     project = _project_picker("Sync project (optional)", "ff_conn_project", projects, None)
     st.caption(
         "All meetings synced from this Fireflies account go into this project. "
         "Leave as No project to sort them later on the Meetings page."
     )
-    api_key = st.text_input("Fireflies API key", type="password", key=f"ff_api_key_{n}")
-    password = st.text_input("Your platform password", type="password", key=f"ff_password_{n}")
     if st.button("Connect", type="primary", icon=":material/link:"):
         if not api_key.strip() or not password:
             st.warning("Enter your Fireflies API key and your platform password.")
@@ -140,31 +153,38 @@ def _disconnect_dialog(meetings: int, purge_date: str) -> None:
             _error(res)
 
 
-def _render_linked(status: dict[str, Any], projects: list[str]) -> None:
-    from datetime import UTC, datetime, timedelta
-
-    running = bool(status.get("sync_running"))
-    st.markdown(f"**Linked account:** {status.get('account_email') or ''}".replace("<", "&lt;"))
+def _settings_menu(status: dict[str, Any], projects: list[str]) -> None:
+    """Settings popover: the sync project, and Disconnect as the last, separated action."""
     current = status.get("sync_project") or None
     shown = [p for p in projects if p != current] if current else projects
-    picker_col, save_col = st.columns([4, 1], vertical_alignment="bottom")
-    with picker_col:
-        project = _project_picker("Sync project", "ff_sync_project", ([current] if current else []) + shown, current)
-    with save_col:
-        if st.button("Save", key="ff_save_project", disabled=project is None):
-            res = fireflies_api.fireflies_update_settings(sync_project=project)
-            if res.get("success"):
-                if project:
-                    register_project(project)
-                st.rerun()
-            else:
-                _error(res)
+    project = _project_picker("Sync project", "ff_sync_project", ([current] if current else []) + shown, current)
     st.caption(SYNC_CAPTION)
+    if st.button("Save project", key="ff_save_project", disabled=project is None, width="stretch"):
+        res = fireflies_api.fireflies_update_settings(sync_project=project)
+        if res.get("success"):
+            if project:
+                register_project(project)
+            st.rerun()
+        else:
+            _error(res)
+    st.divider()
+    pending = status.get("pending_deletion") or {}
+    count = pending.get("meetings", 0)
+    purge = fmt_date(pending.get("purge_at")) or (datetime.now(UTC) + timedelta(days=7)).strftime("%Y-%m-%d")
+    if st.button("Disconnect", icon=":material/link_off:", key="danger_ff_disconnect", width="stretch"):
+        _disconnect_dialog(count, purge)
+
+
+def _render_linked(status: dict[str, Any], projects: list[str]) -> None:
+    running = bool(status.get("sync_running"))
+    _header("Syncing" if running else "Connected", status.get("account_email") or "")
 
     deleted = int(status.get("deleted_meetings") or 0)
-    auto_col, restore_col = st.columns(2)
+    actions = st.container(horizontal=True, vertical_alignment="center")
+    auto_col, restore_col = st.columns(2, vertical_alignment="center")
     with auto_col:
-        auto = st.toggle("Auto-sync", value=bool(status.get("auto_sync")), key="ff_auto_sync")
+        auto = st.toggle("Auto-sync", value=bool(status.get("auto_sync")), key="ff_auto_sync",
+                         help="Syncs this account automatically in the background.")
     if auto != bool(status.get("auto_sync")):
         res = fireflies_api.fireflies_update_settings(auto_sync=auto)
         if res.get("success"):
@@ -179,13 +199,15 @@ def _render_linked(status: dict[str, Any], projects: list[str]) -> None:
                 help="Applies to the next Sync now only (auto-sync never brings them back). Deleted meetings that are "
                 "still in your Fireflies account are added to your library again. Turns itself off after the sync.",
             )
-    if st.button("Sync now", disabled=running, icon=":material/sync:"):
+    if actions.button("Sync now", disabled=running, icon=":material/sync:", type="primary"):
         res = fireflies_api.fireflies_sync(include_deleted=restore)
         if res.get("success"):
             _reset_secret_fields()  # bumps the counter: the restore toggle comes back off
             st.rerun()
         else:
             _error(res)
+    with actions.popover("Settings", icon=":material/settings:"):
+        _settings_menu(status, projects)
 
     for line in status_lines(status):
         st.caption(line)
@@ -194,12 +216,6 @@ def _render_linked(status: dict[str, Any], projects: list[str]) -> None:
         with st.expander(f"{len(skipped)} meetings skipped: already in another account on this platform"):
             for item in skipped:
                 st.text(item.get("title") or item.get("id") or "")
-
-    pending = status.get("pending_deletion") or {}
-    count = pending.get("meetings", 0)
-    purge = fmt_date(pending.get("purge_at")) or (datetime.now(UTC) + timedelta(days=7)).strftime("%Y-%m-%d")
-    if st.button("Disconnect", icon=":material/link_off:"):
-        _disconnect_dialog(count, purge)
 
 
 def _body() -> bool:
@@ -230,8 +246,7 @@ _running_panel = st.fragment(run_every=5)(_body)
 
 def render_fireflies_panel() -> bool:
     """Renders the panel; returns whether a sync is running. Auto-refreshes every 5 s only while syncing."""
-    with st.container(border=True):
-        st.subheader("Fireflies account")
+    with st.container(key="card_fireflies"):
         if st.session_state.get(RUNNING_KEY):
             return bool(_running_panel())
         return bool(_idle_panel())

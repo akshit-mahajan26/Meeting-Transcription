@@ -26,10 +26,22 @@ def set_scope(meeting_id: str | None = None, project_id: str | None = None) -> N
     st.session_state.scope_project_id = project_id
 
 
+def _clear_filters() -> None:
+    st.session_state.scope_meeting_id = None
+    st.session_state.scope_project_id = None
+    st.session_state.scope_speaker = ""
+
+
+def _sidebar_section(title: str, subtitle: str) -> None:
+    st.markdown(
+        f'<div class="side-title">{title}</div><div class="side-sub">{subtitle}</div>', unsafe_allow_html=True
+    )
+
+
 def render_scope_panel(meetings: list[dict[str, Any]], projects: list[str]) -> Scope:
     """Sidebar panel for the assistant page. Selections persist across pages in session_state."""
     with st.sidebar:
-        st.markdown('<div class="section-label">Retrieval scope</div>', unsafe_allow_html=True)
+        _sidebar_section("Search scope", "Limit answers to one meeting, project or speaker.")
 
         ids = [None] + [m["id"] for m in meetings]
         labels = {m["id"]: meeting_label(m) for m in meetings}
@@ -50,13 +62,18 @@ def render_scope_panel(meetings: list[dict[str, Any]], projects: list[str]) -> S
         )
         st.session_state.scope_project_id = project_id
 
-        speaker = st.text_input("Speaker", placeholder="e.g. Harsh or Neha", help="Focus on one participant.").strip() or None
+        speaker = st.text_input(
+            "Speaker", placeholder="e.g. Harsh or Neha", help="Focus on one participant.", key="scope_speaker"
+        ).strip() or None
 
         scope = Scope(meeting_id, project_id, speaker)
         if scope.active_count:
-            st.caption(f":material/filter_alt: {scope.active_count} filter(s) active")
+            note, clear = st.columns([3, 2], vertical_alignment="center")
+            note.caption(f":material/filter_alt: {scope.active_count} filter{'s' if scope.active_count != 1 else ''} on")
+            clear.button("Clear filters", key="scope_clear", type="tertiary", on_click=_clear_filters)
 
-        st.markdown('<div class="section-label">Conversation</div>', unsafe_allow_html=True)
+        st.divider()
+        _sidebar_section("Conversation", "Start over, or save this chat as Markdown.")
         has = bool(st.session_state.messages)
         if st.button("Clear conversation", icon=":material/delete:", width="stretch", disabled=not has):
             st.session_state.messages = []

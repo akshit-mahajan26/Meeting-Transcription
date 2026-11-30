@@ -23,6 +23,37 @@ def page_header(title: str, subtitle: str) -> None:
     )
 
 
+# One colour per ingestion group, used by the status pills, the count tiles and the status table cells.
+GROUP_TONE = {"processed": "good", "queued": "neutral", "processing": "accent", "retrying": "warn", "needs_attention": "bad"}
+TONE_COLOR = {"good": "#34D399", "neutral": "#94A3B8", "accent": "#818CF8", "warn": "#FBBF24", "bad": "#F87171"}
+
+
+def section_title(title: str, subtitle: str = "") -> None:
+    sub = f'<div class="section-sub">{esc(subtitle)}</div>' if subtitle else ""
+    st.markdown(f'<div class="section-title">{esc(title)}</div>{sub}', unsafe_allow_html=True)
+
+
+def pill_html(text: str, tone: str = "neutral") -> str:
+    return f'<span class="status-pill tone-{esc(tone)}">{esc(text)}</span>'
+
+
+def stat_tiles(tiles: list[tuple[str, Any, str | None, str]]) -> None:
+    """One row of compact count tiles: (label, value, tone or None, small line under the value or '')."""
+    cells = "".join(
+        f'<div class="tile{f" tone-{esc(tone)}" if tone else ""}"><div class="tile-label">{esc(label)}</div>'
+        f'<div class="tile-value">{esc(value)}</div>{f"<div class=tile-sub>{esc(sub)}</div>" if sub else ""}</div>'
+        for label, value, tone, sub in tiles
+    )
+    st.markdown(f'<div class="tiles">{cells}</div>', unsafe_allow_html=True)
+
+
+def empty_state(title: str, text: str) -> None:
+    st.markdown(
+        f'<div class="empty"><div class="empty-title">{esc(title)}</div><div class="empty-text">{esc(text)}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
 def hero() -> None:
     st.markdown(
         """

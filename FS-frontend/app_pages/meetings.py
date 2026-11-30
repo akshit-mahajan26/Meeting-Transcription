@@ -1,23 +1,37 @@
-"""Meetings page: library on the left, transcript detail on the right."""
+"""Meetings page: Library (list on the left, meeting detail on the right) and Failed (retry or delete) (plan 14.3)."""
 
 from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
 from services.meetings_api import delete_meeting, set_meeting_project
-from ui.components import page_header, turn_card
+from ui.components import empty_state, page_header, pill_html, stat_tiles, turn_card
+from ui.meeting_actions import failed_meetings, render_failed
 from ui.nav import go
 from ui.scope import set_scope
 from ui.state import known_projects, load_meeting, load_meetings, refresh_data
-from utils.formatting import format_meeting_date, format_timestamp, speaker_talk_time, transcript_to_markdown
+from utils.formatting import (
+    esc,
+    format_meeting_date,
+    format_timestamp,
+    md_escape,
+    short_date,
+    speaker_talk_time,
+    transcript_to_markdown,
+)
 
 PAGE_SIZE = 50
+TRANSCRIPT_HEIGHT = 560  # px; the transcript tab scrolls inside a box of this height
+LIST_LIMIT = 200  # rows in the library list; search narrows the rest
+VIEW_KEY = "meetings_view"  # "library" or "failed"; other pages set it to open a view
+PICK_KEY = "meeting_pick"
 NO_PROJECT = "No project"
 NEW_PROJECT = "Add new project…"
 DELETE_KEY = "meeting_del_n"  # counter only: bumping it gives the password widget a fresh, empty key
 DELETE_TEXT = (
     "This permanently deletes the meeting, its transcript and its topics from your library. It cannot be undone. "
-    "A meeting synced from Fireflies is not added again by later syncs; paste its link on the Ingest page to add it back."
+    "A meeting synced from Fireflies is not added again by later syncs. To add it back, paste its link on the Ingest "
+    "page, or turn on Bring back deleted meetings there before Sync now."
 )
 
 
@@ -44,7 +58,7 @@ def _delete_dialog(meeting_id: str) -> None:
         st.session_state[DELETE_KEY] = n + 1
         if res.get("success"):
             refresh_data()
-            st.session_state.pop("meeting_pick", None)
+            st.session_state.pop(PICK_KEY, None)
             st.session_state.meeting_deleted_toast = True
             st.rerun()
         st.error(delete_error(res))
@@ -60,11 +74,11 @@ def filter_by_project(meetings: list[dict], project: str) -> list[dict]:
 
 def _project_editor(meeting_id: str, current: str | None, all_meetings: list[dict]) -> None:
     options = [*known_projects(all_meetings), NO_PROJECT, NEW_PROJECT]
-    c1, c2, c3 = st.columns([2, 2, 1], vertical_alignment="bottom")
-    choice = c1.selectbox("Move to project", options, index=options.index(current or NO_PROJECT) if (current or NO_PROJECT) in options else None,
+    here = current or NO_PROJECT
+    choice = st.selectbox("Move to project", options, index=options.index(here) if here in options else None,
                           key=f"proj_sel_{meeting_id}")
-    new = c2.text_input("New project name", key=f"proj_new_{meeting_id}").strip() if choice == NEW_PROJECT else ""
-    if c3.button("Save", icon=":material/save:", key=f"proj_save_{meeting_id}", width="stretch"):
+    new = st.text_input("New project name", key=f"proj_new_{meeting_id}").strip() if choice == NEW_PROJECT else ""
+    if st.button("Save project", icon=":material/save:", key=f"proj_save_{meeting_id}", width="stretch"):
         name = new if choice == NEW_PROJECT else None if choice == NO_PROJECT else choice
         if choice == NEW_PROJECT and not name:
             st.warning("Enter a project name.", icon=":material/warning:")
@@ -74,6 +88,28 @@ def _project_editor(meeting_id: str, current: str | None, all_meetings: list[dic
             refresh_data()
             st.rerun()
         st.error(res.get("error") or "Could not save the project.", icon=":material/error:")
+
+
+def _detail_header(meeting_id: str, meeting: dict) -> None:
+    project = meeting.get("project_id")
+    source = "Fireflies" if meeting.get("source") == "fireflies_sync" else "Link"
+    meta = (
+        f"<span>{esc(format_meeting_date(meeting.get('date')))}</span>"
+        f"{pill_html(project, 'accent') if project else pill_html(NO_PROJECT)}<span>From {source}</span>"
+    )
+    title_col, ask_col, menu_col = st.columns([3.4, 1.6, 1.6], vertical_alignment="center")
+    title_col.markdown(
+        f'<div class="detail-title">{esc(meeting.get("title") or meeting_id)}</div><div class="detail-meta">{meta}</div>',
+        unsafe_allow_html=True,
+    )
+    if ask_col.button("Ask about it", icon=":material/chat:", type="primary", width="stretch"):
+        set_scope(meeting_id=meeting_id)
+        go("assistant")
+    with menu_col.popover("Manage", icon=":material/tune:", width="stretch"):
+        _project_editor(meeting_id, project, load_meetings())
+        st.divider()
+        if st.button("Delete meeting", icon=":material/delete:", key=f"danger_meeting_del_{meeting_id}", width="stretch"):
+            _delete_dialog(meeting_id)
 
 
 def _detail(meeting_id: str) -> None:
@@ -87,25 +123,14 @@ def _detail(meeting_id: str) -> None:
     talk = speaker_talk_time(turns)
     duration = max((float(t.get("end_time") or 0) for t in turns), default=0.0)
 
-    h, a = st.columns([4, 2], vertical_alignment="center")
-    h.markdown(f"### {meeting.get('title') or meeting_id}")
-    if a.button("Ask about this meeting", icon=":material/chat:", type="primary", width="stretch"):
-        set_scope(meeting_id=meeting_id)
-        go("assistant")
-
-    if st.button("Delete meeting", icon=":material/delete:", key=f"meeting_del_{meeting_id}"):
-        _delete_dialog(meeting_id)
-
+    _detail_header(meeting_id, meeting)
     if meeting.get("purge_at"):
         st.warning(f"Will be deleted on {format_meeting_date(meeting['purge_at'])}.", icon=":material/delete:")
-    _project_editor(meeting_id, meeting.get("project_id"), load_meetings())
-
-    c0, c1, c2, c3 = st.columns(4)
     day, _, clock = format_meeting_date(meeting.get("date")).partition(", ")
-    c0.metric(f"Held on · {clock}" if clock else "Held on", day, border=True)
-    c1.metric("Turns", len(turns), border=True)
-    c2.metric("Speakers", len(talk), border=True)
-    c3.metric("Duration", format_timestamp(duration), border=True)
+    stat_tiles([
+        ("Held on", day, None, clock), ("Turns", len(turns), None, ""), ("Speakers", len(talk), None, ""),
+        ("Duration", format_timestamp(duration), None, ""),
+    ])
 
     summary = (meeting.get("summary") or "").strip()
     t_summary, t_turns, t_stats = st.tabs(
@@ -132,11 +157,15 @@ def _detail(meeting_id: str) -> None:
 
         key = f"limit_{meeting_id}_{q}_{'|'.join(speakers)}"
         limit = st.session_state.get(key, PAGE_SIZE)
-        for t in shown[:limit]:
-            turn_card(t, query)
-        if len(shown) > limit and st.button(f"Show more ({len(shown) - limit} remaining)", key=f"more_{key}", width="stretch"):
-            st.session_state[key] = limit + PAGE_SIZE
-            st.rerun()
+        # Fixed height: the turns scroll inside this box, so a long transcript never stretches the page.
+        with st.container(height=TRANSCRIPT_HEIGHT, border=False, key="transcript_box"):
+            for t in shown[:limit]:
+                turn_card(t, query)
+            if len(shown) > limit and st.button(
+                f"Show more ({len(shown) - limit} remaining)", key=f"more_{key}", width="stretch"
+            ):
+                st.session_state[key] = limit + PAGE_SIZE
+                st.rerun()
 
     with t_stats:
         if not talk:
@@ -150,43 +179,69 @@ def _detail(meeting_id: str) -> None:
                      column_config={"Turns": st.column_config.ProgressColumn("Turns", max_value=int(counts.max()), format="%d")})
 
 
+def _pick(meeting_id: str) -> None:
+    st.session_state[PICK_KEY] = meeting_id
+
+
+def _row_label(m: dict) -> str:
+    meta = f"{short_date(m.get('date'))} · {m.get('project_id') or NO_PROJECT} · {int(m.get('total_turns') or 0)} turns"
+    return f"**{md_escape(m.get('title') or m['id'])}**  \n:gray[{md_escape(meta)}]"
+
+
+def _library(meetings: list[dict]) -> None:
+    if not meetings:
+        empty_state("No meetings yet", "Connect Fireflies or paste a meeting link on the Ingest page.")
+        if st.button("Go to Ingest", icon=":material/cloud_upload:", type="primary"):
+            go("ingest")
+        return
+    by_id = {m["id"]: m for m in meetings}
+    projects = sorted({m.get("project_id") for m in meetings if m.get("project_id")})
+
+    # A meeting opened from another page (Overview) is selected, with the filters cleared so it is listed.
+    arrived = st.session_state.pop("open_meeting_id", None)
+    if arrived in by_id:
+        st.session_state[PICK_KEY] = arrived
+        st.session_state.meeting_project = "All projects"
+        st.session_state.meeting_search = ""
+
+    list_col, detail_col = st.columns([1, 2.4], gap="medium")
+    with list_col:
+        needle = st.text_input("Search", placeholder="Search by title…", icon=":material/search:",
+                               label_visibility="collapsed", key="meeting_search").strip().lower()
+        project = st.selectbox("Project", ["All projects", NO_PROJECT, *projects], key="meeting_project",
+                               label_visibility="collapsed")
+        shown = [m for m in filter_by_project(meetings, project) if needle in (m.get("title") or m["id"]).lower()]
+        ids = [m["id"] for m in shown]
+        if st.session_state.get(PICK_KEY) not in ids:
+            st.session_state[PICK_KEY] = ids[0] if ids else None
+        picked = st.session_state[PICK_KEY]
+        more = f", first {LIST_LIMIT} listed" if len(shown) > LIST_LIMIT else ""
+        st.caption(f"{len(shown)} meeting{'s' if len(shown) != 1 else ''}{more}")
+        with st.container(height=640, border=False, key="meeting_list"):
+            for m in shown[:LIST_LIMIT]:
+                st.button(_row_label(m), key=f"pick_{m['id']}", width="stretch", on_click=_pick, args=(m["id"],),
+                          type="primary" if m["id"] == picked else "secondary")
+    with detail_col:
+        if picked:
+            with st.container(key="card_detail"):
+                _detail(picked)
+        else:
+            empty_state("No meetings match", "Change the search or the project filter.")
+
+
 def render() -> None:
-    page_header("Meetings", "Browse ingested meetings and inspect their transcripts.")
+    page_header("Meetings", "Browse your library, read transcripts, and manage your meetings.")
     if st.session_state.pop("meeting_deleted_toast", False):
         st.toast("Meeting deleted.", icon=":material/check:")
     all_meetings = load_meetings()
     meetings = [m for m in all_meetings if m.get("status") == "PROCESSED"]
-    if not meetings:
-        st.info("No meetings found. Ingest a meeting link to get started.", icon=":material/inbox:")
-        return
-
-    by_id = {m["id"]: m for m in meetings}
-    projects = sorted({m.get("project_id") for m in meetings if m.get("project_id")})
-
-    # A meeting opened from another page (Overview "Open") pre-fills the picker.
-    arrived = st.session_state.pop("open_meeting_id", None)
-    if arrived in by_id:
-        st.session_state.meeting_pick = arrived
-        st.session_state.meeting_project = "All projects"
-
-    pick_col, proj_col = st.columns([4, 1.4], vertical_alignment="bottom")
-    project = proj_col.selectbox("Project", ["All projects", NO_PROJECT, *projects], key="meeting_project")
-    options = [m["id"] for m in filter_by_project(meetings, project)]
-    if st.session_state.get("meeting_pick") not in options:
-        st.session_state.pop("meeting_pick", None)
-
-    def _label(mid: str) -> str:
-        m = by_id[mid]
-        return f"{m.get('title') or mid}  ·  {m.get('project_id') or '—'}  ·  {int(m.get('total_turns') or 0)} turns"
-
-    meeting_id = pick_col.selectbox(
-        "Meeting", options, index=None, format_func=_label, key="meeting_pick",
-        placeholder=f"Search {len(options)} meeting{'s' if len(options) != 1 else ''} by title…",
-    )
-
-    if not meeting_id:
-        with st.container(border=True):
-            st.markdown("#### Select a meeting")
-            st.caption("Search or choose a meeting above to see its summary, transcript and speaker insights.")
-        return
-    _detail(meeting_id)
+    failed = failed_meetings(all_meetings)
+    if st.session_state.get(VIEW_KEY) not in ("library", "failed"):
+        st.session_state[VIEW_KEY] = "library"
+    names = {"library": f"Library ({len(meetings)})", "failed": f"Failed ({len(failed)})"}
+    view = st.segmented_control("View", list(names), format_func=names.get, key=VIEW_KEY, required=True,
+                                label_visibility="collapsed")
+    if view == "failed":
+        render_failed(all_meetings)
+    else:
+        _library(meetings)

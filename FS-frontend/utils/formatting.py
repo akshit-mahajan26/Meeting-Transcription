@@ -17,6 +17,19 @@ def esc(value: Any) -> str:
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
+_MD_SPECIAL = re.compile(r"([\\`*_\[\]{}<>#+\-.!|~:$])")
+
+
+def md_escape(value: Any) -> str:
+    """Backslash-escape Markdown syntax so a title shows literally in a widget label."""
+    return _MD_SPECIAL.sub(r"\\\1", str(value if value is not None else ""))
+
+
+def short_date(value: str | None) -> str:
+    """'27 Nov 2026' from a meeting date, or an em dash."""
+    return format_meeting_date(value).partition(", ")[0]
+
+
 def format_timestamp(seconds: float | None) -> str:
     """Seconds -> MM:SS (or H:MM:SS for long recordings)."""
     total = int(float(seconds or 0))

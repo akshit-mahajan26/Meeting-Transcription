@@ -1,4 +1,6 @@
-"""Ingestion status section: counts, filters, table and retry of failed or skipped meetings."""
+"""Ingest page, Ingestion status: counts, filters and a read-only table of every meeting (plan 14.4).
+
+Retry and Delete live on the Meetings page (Failed view, ui/meeting_actions.py)."""
 
 from __future__ import annotations
 
@@ -7,7 +9,8 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
-from services.meetings_api import delete_meeting, retry_meeting
+from ui.components import GROUP_TONE, TONE_COLOR, empty_state, section_title, stat_tiles
+from ui.nav import go
 from ui.state import load_meetings, refresh_data
 from utils.formatting import format_meeting_date
 
@@ -17,7 +20,6 @@ STATUS_LABELS = {
 }
 RETRYABLE = {"retrying", "retries_stopped", "skipped"}
 TILES = ["processed", "queued", "processing", "retrying", "needs_attention"]
-DELETE_KEY = "ing_del_n"  # counter only: bumping it gives the password widget a fresh, empty key
 SOURCES = {"link": "Link", "fireflies_sync": "Fireflies"}
 
 
@@ -85,139 +87,53 @@ def table_rows(meetings: list[dict[str, Any]]) -> list[dict[str, str]]:
     ]
 
 
-def retry_message(queued: int, processed: int, active: int, reconnect: int, too_soon: int, other: list[str]) -> str:
-    lines = [f"{queued} queued for retry."]
-    if processed:
-        lines.append(f"{processed} already processed, not retried.")
-    if active:
-        lines.append(f"{active} already queued or processing.")
-    if reconnect:
-        lines.append(f"{reconnect} synced meetings need Fireflies reconnected before they can be retried.")
-    if too_soon:
-        lines.append(f"{too_soon} were retried less than a minute ago; try again shortly.")
-    lines.extend(other)
-    return " ".join(lines)
-
-
-def retry_rows(rows: list[dict[str, Any]]) -> str:
-    """Retries the retryable rows and composes the outcome message."""
-    queued = processed = active = reconnect = too_soon = 0
-    other: list[str] = []
-    for m in rows:
-        if m.get("ingestion_status") not in RETRYABLE:
-            if m.get("ingestion_status") == "processed":
-                processed += 1
-            else:
-                active += 1
-            continue
-        res = retry_meeting(m["id"])
-        err = (res.get("error") or "").lower()
-        if res.get("success"):
-            queued += 1
-        elif res.get("status_code") == 429 or "minute" in err:
-            too_soon += 1
-        elif "processed" in err:
-            processed += 1
-        elif "queued" in err:
-            active += 1
-        elif "reconnect" in err:
-            reconnect += 1
-        else:
-            other.append(f"{m.get('title') or m['id']}: {res.get('error') or 'retry failed.'}")
-    return retry_message(queued, processed, active, reconnect, too_soon, other)
-
-
-def delete_message(deleted: int, failures: list[str]) -> str:
-    """'{N} deleted.' plus the failed count and the first error message."""
-    text = f"{deleted} deleted."
-    if failures:
-        text += f" {len(failures)} failed: {failures[0]}"
-    return text
-
-
-def delete_rows(rows: list[dict[str, Any]], password: str) -> tuple[int, list[str], bool]:
-    """Deletes each row with one password. Returns (deleted, failure messages, wrong_password).
-    Stops at the first 403 since the rest would fail the same way."""
-    deleted = 0
-    failures: list[str] = []
-    for m in rows:
-        res = delete_meeting(m["id"], password)
-        if res.get("success"):
-            deleted += 1
-        elif res.get("status_code") == 403:
-            return deleted, failures, True
-        else:
-            failures.append(res.get("error") or "Delete failed.")
-    return deleted, failures, False
-
-
-@st.dialog("Delete meetings")
-def _delete_dialog(rows: list[dict[str, Any]]) -> None:
-    st.write(f"Permanently delete the {len(rows)} selected meeting(s)? This cannot be undone.")
-    n = st.session_state.setdefault(DELETE_KEY, 0)
-    password = st.text_input("Your platform password", type="password", key=f"ing_del_pw_{n}")
-    cancel_col, ok_col = st.columns(2)
-    if cancel_col.button("Cancel", key="ing_del_cancel", width="stretch"):
-        st.session_state.pop(f"ing_del_pw_{n}", None)
-        st.session_state[DELETE_KEY] = n + 1
-        st.rerun()
-    if ok_col.button("Delete", type="primary", key="ing_del_ok", width="stretch"):
-        if not password:
-            st.error("Enter your platform password.")
-            return
-        deleted, failures, wrong = delete_rows(rows, password)
-        st.session_state.pop(f"ing_del_pw_{n}", None)
-        st.session_state[DELETE_KEY] = n + 1
-        if deleted or failures:
-            st.session_state.ing_msg = delete_message(deleted, failures)
-            refresh_data()
-        if wrong and not deleted and not failures:
-            st.error("Incorrect password.")
-            return
-        if wrong:
-            st.session_state.ing_msg += " Stopped: incorrect password."
-        st.rerun()
+def status_styler(df: pd.DataFrame, groups: list[str]):
+    """Colours each row's Status cell by its ingestion group (same tones as the tiles)."""
+    colors = [TONE_COLOR[GROUP_TONE.get(g, "neutral")] for g in groups]
+    return df.style.apply(lambda col: [f"color: {c}; font-weight: 600" for c in colors], subset=["Status"])
 
 
 def _body() -> None:
     meetings = load_meetings()
     counts = count_by_status(meetings)
-    for col, key in zip(st.columns(len(TILES)), TILES, strict=True):
-        col.metric(STATUS_LABELS[key], counts.get(key, 0), border=True)
+    head, refresh_col = st.columns([5, 1], vertical_alignment="bottom")
+    with head:
+        section_title("Ingestion status", "Every meeting in your account and where it is in processing.")
+    if refresh_col.button("Refresh", icon=":material/refresh:", key="ing_refresh", width="stretch"):
+        refresh_data()
+        st.rerun()
+    stat_tiles([(STATUS_LABELS[k], counts.get(k, 0), GROUP_TONE[k] if counts.get(k) else None, "") for k in TILES])
 
-    f1, f2, f3 = st.columns([2, 2, 1], vertical_alignment="bottom")
+    failed = counts.get("retrying", 0) + counts.get("needs_attention", 0)
+    if failed:
+        note, open_col = st.columns([4, 1.2], vertical_alignment="center")
+        note.caption(f"{failed} failed. Retry or delete failed meetings on the Meetings page, in the Failed view.")
+        if open_col.button("Open Failed view", icon=":material/arrow_forward:", key="ing_open_failed", type="tertiary"):
+            st.session_state.meetings_view = "failed"
+            go("meetings")
+
+    f1, f2, _ = st.columns([1, 1, 2])
     status = f1.selectbox("Status", ["All", *STATUS_LABELS.values()], key="ing_status")
     source = f2.selectbox("Source", ["All", "Link", "Fireflies"], key="ing_source")
-    if f3.button("Refresh", icon=":material/refresh:", key="ing_refresh", width="stretch"):
-        refresh_data()
-        st.rerun()
-
     rows = filter_rows(meetings, status, source)
     if not rows:
-        st.caption("No meetings match these filters.")
+        empty_state("Nothing to show", "No meetings match these filters." if meetings else "Add a meeting above to get started.")
         return
-    event = st.dataframe(
-        pd.DataFrame(table_rows(rows)), hide_index=True, width="stretch",
+    st.dataframe(
+        status_styler(pd.DataFrame(table_rows(rows)), [group_of(m) for m in rows]), hide_index=True, width="stretch",
         column_config={
+            "Title": st.column_config.TextColumn("Meeting", width="medium"),
             "Reason": st.column_config.TextColumn("Reason", width="large"),
-            "Next step": st.column_config.TextColumn("Next step", width="large"),
+            "Next step": st.column_config.TextColumn("Next step", width="medium"),
         },
-        on_select="rerun", selection_mode="multi-row", key="ing_table",
     )
-    picked = [rows[i] for i in event.selection.rows if i < len(rows)]
-    retry_col, delete_col, _ = st.columns([1, 1, 3])
-    if retry_col.button("Retry selected", icon=":material/replay:", key="ing_retry", disabled=not picked):
-        st.session_state.ing_msg = retry_rows(picked)
-        refresh_data()
-        st.rerun()
-    if delete_col.button("Delete selected", icon=":material/delete:", key="ing_delete", disabled=not picked):
-        _delete_dialog(picked)
-    if msg := st.session_state.get("ing_msg"):
-        st.info(msg, icon=":material/info:")
 
 
 _body_live = st.fragment(run_every=5)(_body)
 
 
 def render_ingestion_status(sync_running: bool = False) -> None:
-    (_body_live if sync_running else _body)()
+    """Refreshes every 5 s while a sync runs or any meeting is queued or processing (plan 14.4)."""
+    busy = sync_running or any(group_of(m) in ("queued", "processing") for m in load_meetings())
+    with st.container(key="card_status"):
+        (_body_live if busy else _body)()
