@@ -2,8 +2,11 @@
 .env
 .env.*
 !.env.example
-node_modules/
-dist/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
 .git/
-*.log
+tests/
 *.db

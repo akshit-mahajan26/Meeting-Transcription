@@ -1,0 +1,91 @@
+/* ==========================================================================
+   5. Login / sign-up page (ui/auth.py): brand panel left, sign-in card right.
+   ========================================================================== */
+
+/* No navbar before login: the header (brand, page links, menu) appears only once signed in */
+.stApp:has(.st-key-auth_wrap) header[data-testid="stHeader"] { display: none !important; }
+.stApp:has(.st-key-auth_wrap) [data-testid="stMainBlockContainer"] { padding-top: 1.5rem !important; }
+
+/* Fill the viewport and centre the two halves vertically */
+.st-key-auth_wrap {
+  min-height: calc(100dvh - 3rem);
+  justify-content: center;
+  max-width: 1120px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+/* Brand panel */
+.auth-brand { padding: 1rem 0.5rem 1rem 0; }
+.auth-logo { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.015em; color: var(--text); margin-bottom: 1.6rem; }
+.auth-headline {
+  font-size: 2.6rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.12; margin: 0 0 0.9rem;
+  color: var(--text); padding: 0;
+}
+.auth-headline .grad {
+  background: linear-gradient(135deg, #818CF8 0%, #38BDF8 55%, #34D399 100%);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+.auth-lede { color: var(--muted); font-size: 1rem; line-height: 1.6; max-width: 480px; margin: 0 0 1.6rem; }
+.auth-features { display: flex; flex-direction: column; gap: 0.9rem; }
+.auth-feature { display: flex; gap: 0.85rem; align-items: flex-start; }
+.auth-feature-icon {
+  flex: none; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center;
+  background: rgba(99, 102, 241, 0.14); border: 1px solid rgba(99, 102, 241, 0.3);
+}
+.auth-feature-icon svg {
+  width: 19px; height: 19px; fill: none; stroke: #A5B4FC; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.auth-feature-title { font-weight: 600; font-size: 0.92rem; color: var(--text); }
+.auth-feature-text { font-size: 0.84rem; color: var(--muted); line-height: 1.45; }
+
+/* Sign-in card */
+.st-key-auth_card {
+  background: linear-gradient(180deg, rgba(26, 35, 50, 0.92), rgba(17, 24, 39, 0.92));
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  padding: 1.8rem 1.8rem 1.4rem;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(99, 102, 241, 0.08);
+  backdrop-filter: blur(12px);
+}
+.auth-card-title { font-size: 1.45rem; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+.auth-card-sub { font-size: 0.86rem; color: var(--muted); margin-top: 0.2rem; }
+.auth-foot { text-align: center; font-size: 0.75rem; color: var(--faint); margin-top: 0.2rem; }
+
+/* Log in / Sign up tabs drawn as a two-way toggle (Streamlit 1.64 tab markup: role="tablist", stTab) */
+.st-key-auth_card [data-testid="stTabs"] [role="tablist"] {
+  display: flex; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 12px;
+  background: rgba(0, 0, 0, 0.25); box-shadow: none;
+}
+.st-key-auth_card [data-testid="stTabs"] [role="tablist"]::before,
+.st-key-auth_card [data-testid="stTabs"] [role="tablist"]::after { display: none; }
+.st-key-auth_card [data-testid="stTab"] {
+  flex: 1; display: flex; align-items: center; justify-content: center; height: 38px; margin: 0;
+  border-radius: 9px; color: var(--muted); font-weight: 500; cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.st-key-auth_card [data-testid="stTab"] p { margin: 0; }
+.st-key-auth_card [data-testid="stTab"]:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+.st-key-auth_card [data-testid="stTab"][aria-selected="true"] {
+  color: #FFFFFF; font-weight: 600;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.6), rgba(79, 70, 229, 0.6));
+}
+.st-key-auth_card [data-testid="stTab"] > div[data-rac] { display: none; } /* the underline indicator */
+.st-key-auth_card [data-testid="stForm"] { padding: 0.6rem 0 0; }
+.st-key-auth_card .stFormSubmitButton > button { height: 44px; font-weight: 600; margin-top: 0.3rem; }
+
+/* Browser autofill paints its own light fill on the input; keep the theme's field colour instead */
+.st-key-auth_card input:-webkit-autofill,
+.st-key-auth_card input:-webkit-autofill:hover,
+.st-key-auth_card input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+  transition: background-color 9999s ease-in-out 0s;
+}
+
+/* Narrow screens: the columns stack, so drop the full-height centring and shrink the headline */
+@media (max-width: 760px) {
+  .st-key-auth_wrap { min-height: 0; }
+  .auth-headline { font-size: 2rem; }
+  .auth-lede, .auth-features { display: none; } /* phones: headline only, so the form is on the first screen */
+}
