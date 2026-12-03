@@ -5,8 +5,6 @@ import { formatMeetingDate } from "../lib/format";
 import { nextStepText, reasonText, sourceLabel, statusText, toneOf } from "../lib/status";
 import type { Meeting } from "../lib/types";
 
-const TONE_COLOR = { good: "#34D399", neutral: "#94A3B8", accent: "#818CF8", warn: "#FBBF24", bad: "#F87171" };
-
 type Col = "title" | "source" | "project" | "status" | "reason" | "next" | "updated";
 const COLUMNS: { k: Col; label: string; cls?: string; get: (m: Meeting) => string }[] = [
   { k: "title", label: "Meeting", cls: "mid", get: (m) => m.title || m.id },
@@ -17,6 +15,12 @@ const COLUMNS: { k: Col; label: string; cls?: string; get: (m: Meeting) => strin
   { k: "next", label: "Next step", cls: "mid", get: nextStepText },
   { k: "updated", label: "Last updated", get: (m) => m.updated_at || "" },
 ];
+
+/** Status cells take their tone's color; the title cell is emphasised. */
+function cellClass(col: Col, m: Meeting, base?: string): string | undefined {
+  const extra = col === "status" ? `tone-text tone-${toneOf(m)}` : col === "title" ? "title-cell" : "";
+  return [base, extra].filter(Boolean).join(" ") || undefined;
+}
 
 interface Props {
   rows: Meeting[];
@@ -69,8 +73,7 @@ export function MeetingTable({ rows, hide = [], selected, onSelect }: Props) {
               <tr key={m.id} className={on ? "sel" : ""} onClick={onSelect ? () => toggle(m.id) : undefined} style={onSelect ? { cursor: "pointer" } : undefined}>
                 {onSelect && <td><input type="checkbox" className="check" checked={!!on} onChange={() => toggle(m.id)} onClick={(e) => e.stopPropagation()} aria-label={`Select ${m.title || m.id}`} /></td>}
                 {cols.map((c) => (
-                  <td key={c.k} className={c.cls}
-                    style={c.k === "status" ? { color: TONE_COLOR[toneOf(m)], fontWeight: 600 } : c.k === "title" ? { color: "var(--text)", fontWeight: 500 } : undefined}>
+                  <td key={c.k} className={cellClass(c.k, m, c.cls)}>
                     {c.k === "updated" ? formatMeetingDate(m.updated_at) : c.get(m)}
                   </td>
                 ))}

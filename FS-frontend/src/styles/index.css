@@ -1,6 +1,14 @@
+/* Style entry point. Order matters: tokens first, then shared pieces, then page files. */
+@import "./tokens.css";
 @import "./base.css";
+@import "./controls.css";
+@import "./shell.css";
 @import "./components.css";
 @import "./overlays.css";
-@import "./pages.css";
+@import "./overview.css";
+@import "./meetings.css";
+@import "./assistant.css";
+@import "./ingest.css";
 @import "./auth.css";
 @import "./landing.css";
+@import "./previews.css";

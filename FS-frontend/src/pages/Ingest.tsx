@@ -1,17 +1,32 @@
-/** Ingest: the Fireflies card and the Add a meeting card side by side, then Ingestion status. */
-import { useCallback, useState, type FormEvent } from "react";
+/** Ingest: three numbered steps. 1 Connect Fireflies, 2 Add a meeting by link, 3 Follow ingestion status. */
+import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowRight, CheckCircle2, Info, Plus, RefreshCw } from "lucide-react";
+import { Activity, ArrowRight, CheckCircle2, Info, Plus, RefreshCw } from "lucide-react";
 import { ingestLink } from "../api/meetings";
 import { FirefliesPanel } from "../components/FirefliesPanel";
 import { MeetingTable } from "../components/MeetingTable";
 import { ProjectPicker } from "../components/ProjectPicker";
-import { EmptyState, Field, FormError, PageHeader, SectionTitle, Skeleton, Spinner, Tiles } from "../components/ui";
-import { countByStatus, filterRows, GROUP_TONE, STATUS_LABELS, TILES } from "../lib/status";
+import { CardHead, EmptyState, Field, FormError, PageHeader, Skeleton, Spinner, Tiles, type AccentColor } from "../components/ui";
+import { countByStatus, filterRows, STATUS_LABELS, TILES, type Group } from "../lib/status";
 import { useKnownProjects, useMeetings } from "../state/queries";
 import { useApp } from "../state/store";
+
+/** Tile color for each ingestion status. */
+const STATUS_COLOR: Record<Group, AccentColor> = {
+  processed: "teal", queued: "sky", processing: "indigo", retrying: "amber", needs_attention: "rose",
+};
+
+/** A numbered step label above its card. */
+function Step({ n, label, children }: { n: number; label: string; children: ReactNode }) {
+  return (
+    <div className="step">
+      <div className="step-label"><span className="step-num">{n}</span>{label}</div>
+      {children}
+    </div>
+  );
+}
 
 const LINK_HELP = "Supported: a Fireflies meeting link (https://app.fireflies.ai/view/Title::ID or /view/ID), or a direct .mp3, .mp4, .wav or .m4a URL.";
 
@@ -49,9 +64,8 @@ function AddMeeting() {
   };
 
   return (
-    <form className="card card-lg" onSubmit={submit}>
-      <div className="ing-head"><span className="ing-icon"><Plus size={18} /></span>
-        <div><div className="section-title">Add a meeting</div><div className="section-sub">Paste a Fireflies meeting link or a direct recording URL.</div></div></div>
+    <form className="card" onSubmit={submit}>
+      <CardHead icon={<Plus size={18} />} color="sky" title="Add a meeting" sub="Paste a Fireflies meeting link or a direct recording URL." />
       <Field label="Meeting link" hint={LINK_HELP}>
         <input className="input" placeholder="https://app.fireflies.ai/view/Meeting-Title::01KT43KCH4XRVKJT1E65YNT051" value={link}
           onChange={(e) => { setLink(e.target.value); setError(""); }} onPaste={() => setNotice(null)} />
@@ -78,12 +92,12 @@ function IngestionStatus({ syncRunning }: { syncRunning: boolean }) {
   const failed = (counts.retrying || 0) + (counts.needs_attention || 0);
   const rows = filterRows(meetings, status, source);
   return (
-    <section className="card card-lg">
-      <SectionTitle title="Ingestion status" sub="Every meeting in your account and where it is in processing.">
+    <section className="card">
+      <CardHead icon={<Activity size={18} />} color="teal" title="Ingestion status" sub="Every meeting in your account and where it is in processing.">
         <button className="btn btn-sm" onClick={() => void qc.invalidateQueries()}><RefreshCw size={14} className={isFetching ? "spin" : ""} />Refresh</button>
-      </SectionTitle>
+      </CardHead>
       <Tiles tiles={TILES.map((k) => ({
-        label: STATUS_LABELS[k], value: counts[k] || 0, tone: counts[k] ? GROUP_TONE[k] : null,
+        label: STATUS_LABELS[k], value: counts[k] || 0, color: STATUS_COLOR[k],
         selected: status === STATUS_LABELS[k], onClick: () => setStatus((s) => (s === STATUS_LABELS[k] ? "All" : STATUS_LABELS[k])),
       }))} />
       {failed > 0 && (
@@ -107,13 +121,13 @@ export function IngestPage() {
   const [syncRunning, setSyncRunning] = useState(false);
   const onRunning = useCallback((r: boolean) => setSyncRunning(r), []);
   return (
-    <div className="stack">
-      <PageHeader eyebrow="Ingest" title="Bring your meetings in." sub="Connect Fireflies, add meetings by link, and follow every ingestion." />
-      <div className="split split-1-1">
-        <FirefliesPanel onRunning={onRunning} />
-        <AddMeeting />
+    <div className="ingest">
+      <PageHeader eyebrow="Ingest" title="Bring your meetings in" sub="Connect Fireflies, add meetings by link, and follow every ingestion." />
+      <div className="ingest-steps">
+        <Step n={1} label="Sync from Fireflies"><FirefliesPanel onRunning={onRunning} /></Step>
+        <Step n={2} label="Or add one by link"><AddMeeting /></Step>
       </div>
-      <IngestionStatus syncRunning={syncRunning} />
+      <Step n={3} label="Track progress"><IngestionStatus syncRunning={syncRunning} /></Step>
     </div>
   );
 }

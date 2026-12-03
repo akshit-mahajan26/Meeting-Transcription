@@ -5,15 +5,19 @@ import { AnimatePresence, motion } from "motion/react";
 import { Eye, EyeOff, Lock, LogIn, Mail, MessageSquare, RefreshCw, ShieldCheck, UserPlus } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { BrandMark } from "../components/BrandMark";
-import { Field, FormError, Segmented, Spinner } from "../components/ui";
+import { ThemeToggle } from "../components/ThemeToggle";
+import { Field, FormError, Segmented, Spinner, type AccentColor } from "../components/ui";
 
 const MIN_PASSWORD_LENGTH = 6;
 
-const FEATURES: [ReactNode, string, string][] = [
-  [<MessageSquare size={19} />, "Ask across every meeting", "Questions in plain language, answered from your transcripts."],
-  [<RefreshCw size={19} />, "Fireflies, synced", "Link your account once; new meetings arrive on their own."],
-  [<ShieldCheck size={19} />, "Answers you can verify", "Every answer cites the speaker and the moment it was said."],
+const FEATURES: { icon: ReactNode; color: AccentColor; title: string; text: string }[] = [
+  { icon: <MessageSquare size={18} />, color: "indigo", title: "Ask across every meeting", text: "Questions in plain language, answered from your transcripts." },
+  { icon: <RefreshCw size={18} />, color: "teal", title: "Fireflies, synced", text: "Link your account once; new meetings arrive on their own." },
+  { icon: <ShieldCheck size={18} />, color: "amber", title: "Answers you can verify", text: "Every answer cites the speaker and the moment it was said." },
 ];
+
+/** Strength meter colors, from weakest to strongest. */
+const STRENGTH_COLORS = ["var(--bad)", "var(--c-rose)", "var(--c-amber)", "var(--c-teal)", "var(--good)"];
 
 function PasswordInput({ value, onChange, autoComplete }: { value: string; onChange: (v: string) => void; autoComplete: string }) {
   const [show, setShow] = useState(false);
@@ -31,7 +35,7 @@ function PasswordInput({ value, onChange, autoComplete }: { value: string; onCha
 
 function Strength({ password }: { password: string }) {
   const score = [password.length >= MIN_PASSWORD_LENGTH, password.length >= 10, /[A-Z]/.test(password) && /[a-z]/.test(password), /[\d\W]/.test(password)].filter(Boolean).length;
-  const color = ["#EF4444", "#F59E0B", "#FBBF24", "#34D399", "#10B981"][score];
+  const color = STRENGTH_COLORS[score];
   return <div className="strength" aria-hidden="true">{[0, 1, 2, 3].map((i) => <i key={i} style={{ background: i < score ? color : undefined }} />)}</div>;
 }
 
@@ -71,7 +75,7 @@ function AuthForm({ mode }: { mode: "login" | "signup" }) {
         </Field>
       )}
       <FormError>{error}</FormError>
-      <button className="btn btn-primary btn-lg btn-block" disabled={busy}>
+      <button className="btn btn-gradient btn-lg btn-block" disabled={busy}>
         {busy ? <><Spinner />{mode === "login" ? "Signing in…" : "Creating your account…"}</>
           : mode === "login" ? <><LogIn size={17} />Log in</> : <><UserPlus size={17} />Create account</>}
       </button>
@@ -86,16 +90,17 @@ export function LoginPage() {
   const setMode = (m: "login" | "signup") => setParams(m === "signup" ? { mode: "signup" } : {}, { replace: true });
   return (
     <div className="auth-wrap">
+      <div className="auth-theme"><ThemeToggle /></div>
       <motion.div className="auth-brand" initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4 }}>
         <Link to="/" className="auth-logo"><BrandMark />Meeting Intelligence</Link>
-        <div className="hero-badge">Transcript intelligence</div>
-        <h1 className="auth-headline">Every meeting,<br />one question<br /><span className="grad">away.</span></h1>
+        <p className="eyebrow">Transcript intelligence</p>
+        <h1 className="auth-headline">Every meeting,<br />one question<br /><span className="gradient-text">away.</span></h1>
         <p className="auth-lede">Meeting Intelligence turns your recorded meetings into a knowledge base you can search and question,
           with answers grounded in what was actually said.</p>
         <div className="auth-features">
-          {FEATURES.map(([icon, title, text], i) => (
+          {FEATURES.map(({ icon, color, title, text }, i) => (
             <motion.div key={title} className="auth-feature" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 + i * 0.08 }}>
-              <div className="auth-feature-icon">{icon}</div>
+              <span className={`icon-badge c-${color}`}>{icon}</span>
               <div><div className="auth-feature-title">{title}</div><div className="auth-feature-text">{text}</div></div>
             </motion.div>
           ))}

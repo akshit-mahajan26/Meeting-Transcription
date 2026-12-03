@@ -6,7 +6,7 @@ import * as Tabs from "@radix-ui/react-tabs";
 import { motion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { BarChart3, FileText, MessagesSquare, MessageCircle, Save, SlidersHorizontal, Trash2 } from "lucide-react";
+import { BarChart3, CalendarDays, Clock, FileText, MessagesSquare, MessageCircle, Save, SlidersHorizontal, Trash2, Users } from "lucide-react";
 import { deleteMeeting, setMeetingProject } from "../api/meetings";
 import { deleteError } from "../lib/actions";
 import { formatMeetingDate, formatTimestamp, speakerColor, speakerTalkTime } from "../lib/format";
@@ -82,7 +82,7 @@ export function MeetingDetailView({ meetingId, onDeleted }: { meetingId: string;
 
   return (
     <div className="stack">
-      <div className="row" style={{ alignItems: "flex-start" }}>
+      <div className="detail-head">
         <div style={{ flex: 1, minWidth: 240 }}>
           <h2 className="detail-title">{meeting.title || meetingId}</h2>
           <div className="detail-meta">
@@ -96,14 +96,16 @@ export function MeetingDetailView({ meetingId, onDeleted }: { meetingId: string;
       </div>
       {meeting.purge_at && <div className="banner banner-warn"><Trash2 size={15} />Will be deleted on {formatMeetingDate(meeting.purge_at)}.</div>}
       <Tiles tiles={[
-        { label: "Held on", value: day, sub: clock }, { label: "Turns", value: turns.length },
-        { label: "Speakers", value: talk.length }, { label: "Duration", value: formatTimestamp(duration) },
+        { label: "Held on", value: day, sub: clock, color: "indigo", icon: <CalendarDays size={16} /> },
+        { label: "Turns", value: turns.length, color: "teal", icon: <MessagesSquare size={16} /> },
+        { label: "Speakers", value: talk.length, color: "violet", icon: <Users size={16} /> },
+        { label: "Duration", value: formatTimestamp(duration), color: "amber", icon: <Clock size={16} /> },
       ]} />
       <Tabs.Root value={tab} onValueChange={setTab}>
         <Tabs.List className="tabs-list" aria-label="Meeting sections">
           {tabs.map(({ v, label, icon: Icon }) => (
             <Tabs.Trigger key={v} value={v} className="tab"><Icon size={15} />{label}
-              {tab === v && <motion.span layoutId="tab-line" className="tab-line" />}</Tabs.Trigger>
+              {tab === v && <motion.span layoutId="tab-pill" className="tab-pill" transition={{ type: "spring", bounce: 0.15, duration: 0.4 }} />}</Tabs.Trigger>
           ))}
         </Tabs.List>
         <Tabs.Content value="summary">{summary ? <Markdown>{summary}</Markdown> : <div className="caption">No summary available for this meeting.</div>}</Tabs.Content>
@@ -115,7 +117,7 @@ export function MeetingDetailView({ meetingId, onDeleted }: { meetingId: string;
               <div className="bar-list">
                 {talk.map(([spk, secs], i) => (
                   <div key={spk} className="bar-row">
-                    <span className="bar-name"><span className="avatar" style={{ width: 10, height: 10, background: speakerColor(spk) }} />{spk}</span>
+                    <span className="bar-name"><span className="bar-dot" style={{ background: speakerColor(spk) }} />{spk}</span>
                     <div className="bar-track"><motion.div className="bar-fill" style={{ background: speakerColor(spk) }}
                       initial={{ width: 0 }} animate={{ width: `${(secs / maxTalk) * 100}%` }} transition={{ duration: 0.6, delay: i * 0.05, ease: "easeOut" }} /></div>
                     <span className="bar-val">{(secs / 60).toFixed(2)} min · {turnCounts.get(spk) || 0} turns</span>

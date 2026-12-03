@@ -1,12 +1,13 @@
-/** Assistant: grounded Q&A over transcripts, streamed as it is written, with source citations. */
+/** Assistant: grounded Q&A over transcripts in a centred chat, streamed as it is written, with source citations. */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowUp, Bot, Copy, Gavel, ListChecks, PanelLeft, RotateCcw, Square, User, Users, X } from "lucide-react";
+import { AlertTriangle, ArrowUp, Bot, Copy, Gavel, ListChecks, RotateCcw, Sparkles, Square, User, Users, X } from "lucide-react";
 import { ask, askStreaming } from "../api/query";
 import { Citations } from "../components/Citations";
 import { Markdown } from "../components/Markdown";
-import { ScopePanel } from "../components/ScopePanel";
+import { ScopeMenu } from "../components/ScopeMenu";
+import type { AccentColor } from "../components/ui";
 import { buildChatHistory } from "../lib/actions";
 import { config } from "../lib/config";
 import { meetingTitle } from "../lib/format";
@@ -14,11 +15,11 @@ import type { ChatMessage } from "../lib/types";
 import { processedOnly, useKnownProjects, useMeetings } from "../state/queries";
 import { useApp } from "../state/store";
 
-const SUGGESTIONS = [
-  { icon: Gavel, title: "Key decisions", q: "What key decisions were ratified in the meetings?" },
-  { icon: AlertTriangle, title: "Blockers & risks", q: "Are there any unresolved blockers or risks mentioned in the transcripts?" },
-  { icon: ListChecks, title: "Action items", q: "Summarize all commitments and action items with their respective owners." },
-  { icon: Users, title: "Participants & topics", q: "Who were the meeting participants and what topics were discussed?" },
+const SUGGESTIONS: { icon: typeof Gavel; color: AccentColor; title: string; q: string }[] = [
+  { icon: Gavel, color: "indigo", title: "Key decisions", q: "What key decisions were ratified in the meetings?" },
+  { icon: AlertTriangle, color: "rose", title: "Blockers & risks", q: "Are there any unresolved blockers or risks mentioned in the transcripts?" },
+  { icon: ListChecks, color: "teal", title: "Action items", q: "Summarize all commitments and action items with their respective owners." },
+  { icon: Users, color: "amber", title: "Participants & topics", q: "Who were the meeting participants and what topics were discussed?" },
 ];
 
 const uid = () => Math.random().toString(36).slice(2);
@@ -29,12 +30,12 @@ function Message({ msg, onRetry }: { msg: ChatMessage; onRetry?: () => void }) {
     <motion.div className={`msg ${msg.role}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22 }}>
       <div className="msg-avatar">{isUser ? <User size={17} /> : <Bot size={17} />}</div>
       <div className="msg-body">
-        {isUser ? <div style={{ whiteSpace: "pre-wrap" }}>{msg.content}</div> : (
+        {isUser ? msg.content : (
           <>
             {msg.error && <div className="banner banner-bad" style={{ marginBottom: msg.content ? "0.6rem" : 0 }}>{msg.error}</div>}
             {msg.content && <Markdown>{msg.content}</Markdown>}
             <Citations citations={msg.citations} />
-            <div className="msg-actions">
+            <div className={`msg-actions${onRetry ? " visible" : ""}`}>
               {msg.content && <button className="btn btn-ghost btn-sm" onClick={() => { void navigator.clipboard.writeText(msg.content); toast.success("Copied"); }}><Copy size={14} />Copy</button>}
               {onRetry && <button className="btn btn-ghost btn-sm" onClick={onRetry}><RotateCcw size={14} />Retry</button>}
             </div>
@@ -52,7 +53,6 @@ export function AssistantPage() {
   const { messages, setMessages, scope, setScope, pendingQuery, setPendingQuery } = useApp();
   const [text, setText] = useState("");
   const [live, setLive] = useState<{ status: string; text: string } | null>(null);
-  const [panel, setPanel] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -115,58 +115,65 @@ export function AssistantPage() {
   ].filter(Boolean) as { k: "meetingId" | "projectId" | "speaker"; label: string }[];
 
   return (
-    <div className={`assistant-page${panel ? " panel-mobile" : " panel-closed"}`}>
-      {panel && <ScopePanel meetings={meetings} projects={projects} />}
-      <div className="chat-col">
-        <div className="chat-scroll scroll-thin" ref={scrollRef}>
-          <div className="chat-inner">
-            {!messages.length && !live && (
-              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-                <div className="hero">
-                  <div className="hero-badge">Transcript intelligence</div>
-                  <h1 className="hero-title">Ask your meetings <em>anything.</em></h1>
-                  <div className="hero-sub">Query across ingested transcripts and get grounded answers with speaker attribution and verifiable source citations.</div>
-                </div>
-                <div className="suggestions">
-                  {SUGGESTIONS.map(({ icon: Icon, title, q }) => (
-                    <button key={title} className="suggestion" onClick={() => void send(q)}><Icon size={18} /><div><b>{title}</b><span>{q}</span></div></button>
-                  ))}
+    <div className="assistant-page">
+      <div className="chat-scroll scroll-thin" ref={scrollRef}>
+        <div className="chat-inner">
+          {!messages.length && !live && (
+            <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="stack" style={{ gap: "1.5rem" }}>
+              <div className="chat-hero">
+                <span className="chat-hero-mark"><Sparkles size={28} /></span>
+                <h1 className="chat-hero-title">Ask your meetings <span className="gradient-text">anything</span></h1>
+                <p className="chat-hero-sub">Get grounded answers from your transcripts, with the speaker and the moment for every source.</p>
+              </div>
+              <div className="suggestions">
+                {SUGGESTIONS.map(({ icon: Icon, color, title, q }) => (
+                  <button key={title} className={`suggestion c-${color}`} onClick={() => void send(q)}>
+                    <span className={`icon-badge c-${color}`}><Icon size={17} /></span>
+                    <div><b>{title}</b><span>{q}</span></div>
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          )}
+          {messages.map((m, i) => (
+            <Message key={m.id} msg={m} onRetry={m.role === "assistant" && m.error && !live ? () => retry(i) : undefined} />
+          ))}
+          <AnimatePresence>
+            {live && (
+              <motion.div className="msg assistant" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                <div className="msg-avatar"><Bot size={17} /></div>
+                <div className="msg-body">
+                  {live.text
+                    ? <div className="md" style={{ whiteSpace: "pre-wrap" }}>{live.text}<span className="caret" /></div>
+                    : <span className="thinking"><span className="dots"><i /><i /><i /></span>{live.status}</span>}
                 </div>
               </motion.div>
             )}
-            {messages.map((m, i) => <Message key={m.id} msg={m} onRetry={m.role === "assistant" && m.error && !live ? () => retry(i) : undefined} />)}
-            <AnimatePresence>
-              {live && (
-                <motion.div className="msg assistant" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-                  <div className="msg-avatar"><Bot size={17} /></div>
-                  <div className="msg-body">
-                    {live.text ? <div className="md" style={{ whiteSpace: "pre-wrap" }}>{live.text}<span className="caret" /></div>
-                      : <span className="thinking"><span className="dots"><i /><i /><i /></span>{live.status}</span>}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+          </AnimatePresence>
         </div>
-        <div className="composer-wrap">
-          {chips.length > 0 && (
-            <div className="scope-chips">
-              {chips.map((c) => (
-                <span key={c.k} className="status-pill tone-accent">{c.label}
-                  <button aria-label={`Remove ${c.label}`} onClick={() => setScope({ [c.k]: c.k === "speaker" ? "" : null })}
-                    style={{ all: "unset", cursor: "pointer", display: "inline-flex" }}><X size={12} /></button></span>
-              ))}
-            </div>
-          )}
-          <div className="composer">
-            <button className="btn btn-ghost icon-btn" onClick={() => setPanel((p) => !p)} aria-label="Toggle search scope panel" title="Search scope"><PanelLeft size={17} /></button>
-            <textarea ref={inputRef} rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
-              placeholder="Ask about decisions, topics, or what someone said…" aria-label="Your question" autoFocus />
-            {live ? <button className="btn icon-btn" onClick={() => abortRef.current?.abort()} aria-label="Stop" title="Stop"><Square size={14} /></button>
-              : <button className="btn btn-primary icon-btn" disabled={!text.trim()} onClick={() => void send(text)} aria-label="Send"><ArrowUp size={17} /></button>}
+      </div>
+
+      <div className="composer-wrap">
+        {chips.length > 0 && (
+          <div className="scope-chips">
+            {chips.map((c) => (
+              <span key={c.k} className="status-pill tone-accent">
+                {c.label}
+                <button className="chip-remove" aria-label={`Remove ${c.label}`}
+                  onClick={() => setScope({ [c.k]: c.k === "speaker" ? "" : null })}><X size={12} /></button>
+              </span>
+            ))}
           </div>
-          <div className="disclaimer">Answers can contain mistakes. Verify critical facts against the cited sources.</div>
+        )}
+        <div className="composer">
+          <ScopeMenu meetings={meetings} projects={projects} />
+          <textarea ref={inputRef} rows={1} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
+            placeholder="Ask about decisions, topics, or what someone said…" aria-label="Your question" autoFocus />
+          {live
+            ? <button className="btn icon-btn" onClick={() => abortRef.current?.abort()} aria-label="Stop" title="Stop"><Square size={14} /></button>
+            : <button className="btn btn-gradient icon-btn" disabled={!text.trim()} onClick={() => void send(text)} aria-label="Send"><ArrowUp size={17} /></button>}
         </div>
+        <div className="disclaimer">Answers can contain mistakes. Verify critical facts against the cited sources.</div>
       </div>
     </div>
   );

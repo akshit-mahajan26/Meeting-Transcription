@@ -6,11 +6,22 @@ import { motion } from "motion/react";
 import { AlertCircle, Inbox, Loader2 } from "lucide-react";
 import type { Tone } from "../lib/status";
 
-/** Editorial page header: small mono label, an oversized title, an optional line under it, actions on the right. */
+/** Accent colors for stat tiles, icon badges and project strips (see styles/tokens.css). */
+export type AccentColor = "indigo" | "violet" | "teal" | "sky" | "amber" | "rose";
+const ACCENTS: AccentColor[] = ["indigo", "teal", "violet", "amber", "sky", "rose"];
+
+/** A stable accent color for any text, so the same project always gets the same color. */
+export function colorFor(text: string): AccentColor {
+  let hash = 0;
+  for (const ch of text) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return ACCENTS[hash % ACCENTS.length];
+}
+
+/** Page header: small label, title, an optional line under it, actions on the right. */
 export function PageHeader({ eyebrow, title, sub, children }: { eyebrow: string; title: ReactNode; sub?: string; children?: ReactNode }) {
   return (
     <div className="page-head">
-      <div>
+      <div className="page-head-text">
         <p className="eyebrow">{eyebrow}</p>
         <h1 className="page-title">{title}</h1>
         {sub && <p className="page-sub">{sub}</p>}
@@ -20,10 +31,13 @@ export function PageHeader({ eyebrow, title, sub, children }: { eyebrow: string;
   );
 }
 
-export function SectionTitle({ title, sub, children }: { title: ReactNode; sub?: string; children?: ReactNode }) {
+/** Card heading: a colored icon badge, a title and a subtitle, with optional actions on the right. */
+export function CardHead({ icon, color = "indigo", title, sub, children }:
+  { icon: ReactNode; color?: AccentColor; title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
   return (
-    <div className="row" style={{ alignItems: "flex-start" }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
+    <div className="card-head">
+      <span className={`icon-badge c-${color}`}>{icon}</span>
+      <div className="card-head-text">
         <div className="section-title">{title}</div>
         {sub && <div className="section-sub">{sub}</div>}
       </div>
@@ -36,23 +50,35 @@ export function Pill({ children, tone = "neutral", live }: { children: ReactNode
   return <span className={`status-pill tone-${tone}${live ? " live" : ""}`}>{children}</span>;
 }
 
-export interface TileSpec { label: string; value: ReactNode; tone?: Tone | null; sub?: string; onClick?: () => void; selected?: boolean }
+export interface TileSpec {
+  label: string;
+  value: ReactNode;
+  color?: AccentColor;
+  icon?: ReactNode;
+  sub?: string;
+  onClick?: () => void;
+  selected?: boolean;
+}
 
+/** A row of small stat cards. Tiles with onClick are buttons. */
 export function Tiles({ tiles }: { tiles: TileSpec[] }) {
   return (
     <div className="tiles">
       {tiles.map((t) => {
-        const cls = `tile${t.tone ? ` tone-${t.tone}` : ""}${t.selected ? " selected" : ""}`;
+        const className = `tile c-${t.color ?? "indigo"}${t.selected ? " selected" : ""}`;
         const body = (
           <>
-            <div className="tile-label">{t.label}</div>
+            <div className="tile-top">
+              <span className="tile-label">{t.label}</span>
+              {t.icon && <span className="tile-icon">{t.icon}</span>}
+            </div>
             <div className="tile-value">{t.value}</div>
             {t.sub && <div className="tile-sub">{t.sub}</div>}
           </>
         );
         return t.onClick
-          ? <button key={t.label} type="button" className={cls} onClick={t.onClick} aria-pressed={t.selected}>{body}</button>
-          : <div key={t.label} className={cls}>{body}</div>;
+          ? <button key={t.label} type="button" className={className} onClick={t.onClick} aria-pressed={t.selected}>{body}</button>
+          : <div key={t.label} className={className}>{body}</div>;
       })}
     </div>
   );

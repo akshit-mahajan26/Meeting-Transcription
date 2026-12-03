@@ -1,0 +1,155 @@
+/* ==========================================================================
+   Meetings page: toolbar, meeting card grid, detail drawer, transcript, failed view.
+   ========================================================================== */
+
+/* --- Toolbar above the grid --- */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.toolbar .input-wrap { flex: 1; min-width: 240px; max-width: 420px; }
+.toolbar .select { width: auto; min-width: 180px; }
+
+/* --- Meeting cards --- */
+.meeting-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.meeting-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-height: 170px;
+  padding: 1.25rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.2s var(--ease), box-shadow 0.2s ease, border-color 0.15s;
+}
+
+/* Colored strip along the top, one color per project */
+.meeting-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  background: var(--c, var(--accent));
+}
+
+.meeting-card:hover { transform: translateY(-3px); box-shadow: var(--shadow); border-color: var(--border-strong); }
+.meeting-card.open { border-color: var(--c, var(--accent)); }
+
+.meeting-card-top { display: flex; align-items: flex-start; gap: 0.75rem; }
+
+.meeting-card-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 1.02rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.meeting-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: auto;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.meeting-card-foot .spacer { min-width: 0.5rem; }
+
+/* --- Detail (inside the drawer) --- */
+.detail-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.75rem; padding-right: 2.5rem; }
+
+.detail-title {
+  margin: 0;
+  font-family: var(--display);
+  font-size: clamp(1.6rem, 3vw, 2.1rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* Smaller stat values so a full date fits in the drawer's narrower tiles */
+.drawer .tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.drawer .tile-value { font-size: 1.45rem; }
+
+/* --- Transcript --- */
+.transcript-scroll { height: 560px; overflow-y: auto; padding-right: 0.4rem; }
+
+.turn {
+  display: flex;
+  gap: 0.9rem;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  transition: border-color 0.15s ease;
+}
+
+.turn:hover { border-color: var(--border-strong); }
+.turn-body { flex: 1; min-width: 0; }
+.turn-head { display: flex; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.15rem; font-size: 0.8rem; }
+.turn-spk { font-weight: 600; }
+.turn-num { font-weight: 400; color: var(--faint); }
+.turn-time { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+.turn-text { font-size: 0.92rem; line-height: 1.55; color: var(--text-soft); white-space: pre-wrap; word-break: break-word; }
+
+mark { padding: 0 2px; border-radius: 3px; background: var(--mark); color: inherit; }
+
+/* --- Speakers tab: talk-time bars --- */
+.bar-list { display: flex; flex-direction: column; gap: 0.6rem; }
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) 130px;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.84rem;
+}
+
+.bar-name { display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.bar-track { height: 10px; overflow: hidden; border-radius: 999px; background: var(--surface-2); }
+.bar-fill { height: 100%; border-radius: 999px; }
+.bar-val { text-align: right; font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* --- Failed view: bar shown while rows are selected --- */
+.action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.6rem 0.6rem 1.1rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  background: var(--accent-soft);
+}

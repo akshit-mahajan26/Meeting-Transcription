@@ -1,0 +1,124 @@
+/* ==========================================================================
+   Design tokens. Every color in the app comes from here.
+   Light is the default; [data-theme="dark"] overrides the colors only.
+   ========================================================================== */
+
+:root {
+  /* Type, shape, motion: shared by both themes */
+  --font: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --display: "Inter Tight", "Inter", sans-serif;
+  --mono: "JetBrains Mono", monospace;
+  --radius-sm: 10px;
+  --radius: 16px;
+  --radius-lg: 24px;
+  --nav-h: 68px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Accent colors for stat cards, icons and charts */
+  --c-indigo: #6366F1;
+  --c-violet: #8B5CF6;
+  --c-teal: #14B8A6;
+  --c-sky: #0EA5E9;
+  --c-amber: #F59E0B;
+  --c-rose: #F43F5E;
+}
+
+/* --- Light ---------------------------------------------------------------- */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #F6F7FB;
+  --surface: #FFFFFF;
+  --surface-2: #F1F2F8;
+  --surface-3: #E7E9F2;
+  --border: rgba(17, 20, 45, 0.08);
+  --border-strong: rgba(17, 20, 45, 0.15);
+
+  --text: #11142D;
+  --text-soft: #2E3350;
+  --muted: #5B6178;
+  --faint: #8C92A8;
+
+  --accent: #5B5CF0;
+  --accent-hover: #4B4CE0;
+  --accent-text: #4F46E5;
+  --accent-soft: rgba(91, 92, 240, 0.1);
+  --on-accent: #FFFFFF;
+  --gradient: linear-gradient(135deg, #6366F1 0%, #8B5CF6 55%, #EC4899 100%);
+  --gradient-soft: linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(139, 92, 246, 0.1) 55%, rgba(236, 72, 153, 0.08));
+
+  /* Status colors (text) */
+  --good: #059669;
+  --warn: #B45309;
+  --bad: #DC2626;
+  --info: #0369A1;
+  --neutral: #64748B;
+
+  --shadow-sm: 0 1px 2px rgba(17, 20, 45, 0.06);
+  --shadow: 0 1px 2px rgba(17, 20, 45, 0.04), 0 8px 24px rgba(17, 20, 45, 0.06);
+  --shadow-lg: 0 24px 64px rgba(17, 20, 45, 0.18);
+
+  --nav-bg: rgba(246, 247, 251, 0.78);
+  --overlay: rgba(17, 20, 45, 0.35);
+  --mark: rgba(250, 204, 21, 0.45);
+  --glow-1: rgba(99, 102, 241, 0.1);
+  --glow-2: rgba(236, 72, 153, 0.06);
+}
+
+/* --- Dark: deep navy, not black, with brighter accents --------------------- */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0D0F17;
+  --surface: #151826;
+  --surface-2: #1C2032;
+  --surface-3: #262B42;
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  --text: #EEF0FA;
+  --text-soft: #D3D6E6;
+  --muted: #A1A7BF;
+  --faint: #6E7591;
+
+  --accent: #7C7DFF;
+  --accent-hover: #9192FF;
+  --accent-text: #A5B4FC;
+  --accent-soft: rgba(124, 125, 255, 0.16);
+  --on-accent: #FFFFFF;
+  --gradient: linear-gradient(135deg, #818CF8 0%, #A78BFA 55%, #F472B6 100%);
+  --gradient-soft: linear-gradient(135deg, rgba(129, 140, 248, 0.2), rgba(167, 139, 250, 0.14) 55%, rgba(244, 114, 182, 0.1));
+
+  --good: #34D399;
+  --warn: #FBBF24;
+  --bad: #F87171;
+  --info: #7DD3FC;
+  --neutral: #94A3B8;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55);
+
+  --nav-bg: rgba(13, 15, 23, 0.78);
+  --overlay: rgba(3, 4, 10, 0.6);
+  --mark: rgba(250, 204, 21, 0.3);
+  --glow-1: rgba(124, 125, 255, 0.16);
+  --glow-2: rgba(244, 114, 182, 0.08);
+}
+
+/* --- Tones: set --tone on an element, then use var(--tone) / var(--tone-bg) */
+.tone-good { --tone: var(--good); }
+.tone-warn { --tone: var(--warn); }
+.tone-bad { --tone: var(--bad); }
+.tone-accent { --tone: var(--accent-text); }
+.tone-neutral { --tone: var(--neutral); }
+[class*="tone-"] { --tone-bg: color-mix(in srgb, var(--tone) 13%, transparent); }
+
+/* --- Colors: set --c on an element (stat cards, icon badges) */
+.c-indigo { --c: var(--c-indigo); }
+.c-violet { --c: var(--c-violet); }
+.c-teal { --c: var(--c-teal); }
+.c-sky { --c: var(--c-sky); }
+.c-amber { --c: var(--c-amber); }
+.c-rose { --c: var(--c-rose); }

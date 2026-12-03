@@ -9,7 +9,7 @@ import { fmtDate, purgeDateOr7Days, statusLines } from "../lib/fireflies";
 import { keys, useFirefliesStatus, useKnownProjects, useMeetings } from "../state/queries";
 import { useApp } from "../state/store";
 import { ProjectPicker } from "./ProjectPicker";
-import { Field, FormError, PasswordDialog, Pill, Skeleton, Spinner, Switch } from "./ui";
+import { CardHead, Field, FormError, PasswordDialog, Pill, Skeleton, Spinner, Switch } from "./ui";
 
 const KEY_URL = "https://app.fireflies.ai/integrations/custom/fireflies";
 const SYNC_CAPTION = "New meetings from Fireflies go into this project. Meetings already stored keep their project; change those on the Meetings page.";
@@ -17,14 +17,10 @@ const SYNC_CAPTION = "New meetings from Fireflies go into this project. Meetings
 function Head({ state, detail, children }: { state: "Not connected" | "Connected" | "Syncing"; detail: string; children?: ReactNode }) {
   const tone = state === "Connected" ? "good" : state === "Syncing" ? "accent" : "neutral";
   return (
-    <div className="ing-head">
-      <span className="ing-icon"><Link2 size={18} /></span>
-      <div style={{ flex: 1 }}>
-        <div className="section-title">Fireflies <Pill tone={tone} live={state === "Syncing"}>{state}</Pill></div>
-        <div className="section-sub">{detail}</div>
-      </div>
+    <CardHead icon={<Link2 size={18} />} color="violet" sub={detail}
+      title={<>Fireflies <Pill tone={tone} live={state === "Syncing"}>{state}</Pill></>}>
       {children}
-    </div>
+    </CardHead>
   );
 }
 
@@ -174,7 +170,7 @@ export function FirefliesPanel({ onRunning }: { onRunning: (running: boolean) =>
   }, [running, onRunning, qc]);
 
   return (
-    <section className="card card-lg">
+    <section className="card">
       {isLoading ? <><Skeleton h={38} w="60%" /><Skeleton h={120} /></>
         : error ? <div className="banner banner-bad">{(error as Error).message || "Something went wrong."}</div>
           : status?.linked ? <Linked status={status} projects={projects} /> : <NotLinked projects={projects} />}

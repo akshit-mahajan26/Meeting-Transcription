@@ -1,0 +1,184 @@
+/* ==========================================================================
+   Shell: the fixed top bar (logo left, links centred, actions right) and the page container.
+   Shared by the app and the landing page.
+   ========================================================================== */
+
+.navbar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 50;
+  height: var(--nav-h);
+  background: var(--nav-bg);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  border-bottom: 1px solid var(--border);
+}
+
+.navbar-inner {
+  height: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 0 2rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.brand {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: var(--display);
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.brand-mark { display: grid; place-items: center; }
+
+/* Centre links sit in a soft pill track; the active one gets a raised pill */
+.nav-links {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.nav-link {
+  position: relative;
+  z-index: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.nav-link:hover,
+.nav-link.active { color: var(--text); }
+
+.nav-pill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+[data-theme="dark"] .nav-pill { background: var(--surface-3); }
+
+.nav-badge {
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bad);
+  color: #FFFFFF;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.nav-right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.search-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 210px;
+  height: 40px;
+  padding: 0 10px 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--faint);
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.search-trigger:hover { border-color: var(--border-strong); color: var(--text); }
+.search-trigger .kbd { margin-left: auto; }
+
+.theme-toggle,
+.avatar-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  font: inherit;
+  cursor: pointer;
+}
+
+.theme-toggle {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+  box-shadow: var(--shadow-sm);
+  transition: background 0.15s, color 0.15s;
+}
+
+.theme-toggle:hover { background: var(--surface-2); color: var(--text); }
+.theme-toggle-icon { display: grid; place-items: center; }
+
+.avatar-btn {
+  border: 0;
+  background: var(--gradient);
+  color: #FFFFFF;
+  font-weight: 700;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.avatar-btn:hover { transform: scale(1.05); box-shadow: 0 0 0 4px var(--accent-soft); }
+
+/* Page container under the navbar */
+.main {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: calc(var(--nav-h) + 2.5rem) 2rem 4rem;
+}
+
+@media (max-width: 960px) {
+  .navbar-inner { grid-template-columns: auto 1fr auto; gap: 0.75rem; padding: 0 1rem; }
+  .nav-links { justify-content: flex-start; overflow-x: auto; }
+  .nav-link { padding: 0 12px; }
+  .nav-link .label,
+  .brand-name,
+  .search-trigger .search-text,
+  .search-trigger .kbd { display: none; }
+  .search-trigger { min-width: 0; width: 40px; padding: 0; justify-content: center; }
+  .main { padding: calc(var(--nav-h) + 1.5rem) 1rem 2.5rem; }
+}

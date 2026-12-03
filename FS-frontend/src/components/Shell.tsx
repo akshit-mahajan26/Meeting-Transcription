@@ -9,6 +9,7 @@ import { groupOf } from "../lib/status";
 import { useMeetings } from "../state/queries";
 import { CommandPalette } from "./CommandPalette";
 import { BrandMark } from "./BrandMark";
+import { ThemeToggle } from "./ThemeToggle";
 
 export const PAGES = [
   { to: "/overview", label: "Overview", icon: LayoutDashboard, key: "1" },
@@ -60,13 +61,13 @@ export function Shell() {
     <>
       <header className="navbar">
         <div className="navbar-inner">
-        <NavLink to="/overview" className="brand"><BrandMark /><span className="brand-name">Meeting Intelligence</span></NavLink>
+          <NavLink to="/overview" className="brand"><BrandMark /><span className="brand-name">Meeting Intelligence</span></NavLink>
         <nav className="nav-links" aria-label="Pages">
           {PAGES.map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive ? " active" : ""}`} title={label}>
               {({ isActive }) => (
                 <>
-                  {isActive && <motion.span layoutId="nav-line" className="nav-line" transition={{ type: "spring", bounce: 0.15, duration: 0.45 }} />}
+                  {isActive && <motion.span layoutId="nav-pill" className="nav-pill" transition={{ type: "spring", bounce: 0.15, duration: 0.45 }} />}
                   <Icon size={16} /><span className="label">{label}</span>
                   {to === "/meetings" && attention > 0 && <span className="nav-badge" aria-label={`${attention} need attention`}>{attention}</span>}
                 </>
@@ -78,6 +79,7 @@ export function Shell() {
           <button className="search-trigger" onClick={() => setPaletteOpen(true)} aria-label="Search or ask">
             <Search size={15} /><span className="search-text">Search or ask…</span><span className="kbd">{isMac ? "⌘" : "Ctrl"} K</span>
           </button>
+          <ThemeToggle />
           <AccountMenu />
         </div>
         </div>
