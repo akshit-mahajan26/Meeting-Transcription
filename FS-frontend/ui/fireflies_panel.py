@@ -90,13 +90,25 @@ def _error(res: dict[str, Any]) -> None:
     st.error(res.get("error") or "Something went wrong.")
 
 
-def _header(state: str, detail: str = "") -> None:
-    """Card title with the connection state as a pill: Not connected, Connected or Syncing."""
+ICON_LINK = (
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/>'
+    '<path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>'
+)
+
+
+def _header_html(state: str, detail: str = "") -> str:
+    """Card head: icon tile, title with the connection state pill (Not connected, Connected or Syncing), subtitle."""
     tone = {"Connected": "good", "Syncing": "accent"}.get(state, "neutral")
     sub = f'<div class="section-sub">{esc(detail)}</div>' if detail else ""
-    st.markdown(
-        f'<div class="section-title">Fireflies {pill_html(state, tone)}</div>{sub}', unsafe_allow_html=True
+    return (
+        f'<div class="ing-head"><span class="ing-icon">{ICON_LINK}</span><div>'
+        f'<div class="section-title">Fireflies {pill_html(state, tone)}</div>{sub}</div></div>'
     )
+
+
+def _header(state: str, detail: str = "") -> None:
+    st.markdown(_header_html(state, detail), unsafe_allow_html=True)
 
 
 def _render_not_linked(projects: list[str]) -> None:
@@ -177,40 +189,50 @@ def _settings_menu(status: dict[str, Any], projects: list[str]) -> None:
 
 def _render_linked(status: dict[str, Any], projects: list[str]) -> None:
     running = bool(status.get("sync_running"))
-    _header("Syncing" if running else "Connected", status.get("account_email") or "")
+    head = st.container(horizontal=True, vertical_alignment="center", key="ff_head")
+    head.markdown(_header_html("Syncing" if running else "Connected", "Meetings from your Fireflies account"),
+                  unsafe_allow_html=True)
+    with head.popover("Settings", icon=":material/settings:"):
+        _settings_menu(status, projects)
 
-    deleted = int(status.get("deleted_meetings") or 0)
-    actions = st.container(horizontal=True, vertical_alignment="center")
-    auto_col, restore_col = st.columns(2, vertical_alignment="center")
-    with auto_col:
+    email = status.get("account_email") or ""
+    if email:
+        st.markdown(
+            f'<div class="ff-account"><span class="ff-avatar">{esc(email[0].upper())}</span>'
+            f'<span class="ff-account-text"><span class="ff-account-label">Linked account</span>'
+            f'<span class="ff-account-email">{esc(email)}</span></span></div>',
+            unsafe_allow_html=True,
+        )
+
+    with st.container(horizontal=True, vertical_alignment="center", gap="large", key="ff_options"):
         auto = st.toggle("Auto-sync", value=bool(status.get("auto_sync")), key="ff_auto_sync",
                          help="Syncs this account automatically in the background.")
-    if auto != bool(status.get("auto_sync")):
-        res = fireflies_api.fireflies_update_settings(auto_sync=auto)
-        if res.get("success"):
-            st.rerun()
-        _error(res)
-
-    restore = False
-    if deleted > 0:  # only offered when there is something to bring back
-        with restore_col:
+        if auto != bool(status.get("auto_sync")):
+            res = fireflies_api.fireflies_update_settings(auto_sync=auto)
+            if res.get("success"):
+                st.rerun()
+            _error(res)
+        restore = False
+        deleted = int(status.get("deleted_meetings") or 0)
+        if deleted > 0:  # only offered when there is something to bring back
             restore = st.toggle(
                 f"Bring back deleted meetings ({deleted})", key=f"ff_restore_{_form_n()}",
                 help="Applies to the next Sync now only (auto-sync never brings them back). Deleted meetings that are "
                 "still in your Fireflies account are added to your library again. Turns itself off after the sync.",
             )
-    if actions.button("Sync now", disabled=running, icon=":material/sync:", type="primary"):
+
+    foot = st.container(horizontal=True, vertical_alignment="center", key="ff_foot")
+    with foot, st.container():
+        for line in status_lines(status):
+            st.caption(line)
+    if foot.button("Sync now", disabled=running, icon=":material/sync:", type="primary"):
         res = fireflies_api.fireflies_sync(include_deleted=restore)
         if res.get("success"):
             _reset_secret_fields()  # bumps the counter: the restore toggle comes back off
             st.rerun()
         else:
             _error(res)
-    with actions.popover("Settings", icon=":material/settings:"):
-        _settings_menu(status, projects)
 
-    for line in status_lines(status):
-        st.caption(line)
     skipped = (status.get("last_sync_result") or {}).get("skipped_other_account_meetings") or []
     if skipped:
         with st.expander(f"{len(skipped)} meetings skipped: already in another account on this platform"):

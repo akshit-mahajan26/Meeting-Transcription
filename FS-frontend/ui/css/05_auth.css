@@ -74,6 +74,15 @@
 .st-key-auth_card [data-testid="stForm"] { padding: 0.6rem 0 0; }
 .st-key-auth_card .stFormSubmitButton > button { height: 44px; font-weight: 600; margin-top: 0.3rem; }
 
+/* Browser autofill paints its own light fill on the input; keep the theme's field colour instead */
+.st-key-auth_card input:-webkit-autofill,
+.st-key-auth_card input:-webkit-autofill:hover,
+.st-key-auth_card input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+  transition: background-color 9999s ease-in-out 0s;
+}
+
 /* Narrow screens: the columns stack, so drop the full-height centring and shrink the headline */
 @media (max-width: 760px) {
   .st-key-auth_wrap { min-height: 0; }

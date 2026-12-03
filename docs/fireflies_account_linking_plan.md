@@ -8,7 +8,7 @@
 
 ## Implementation status
 
-The work is built in parts; section 18 lists the stages. Last updated 2026-11-27.
+The work is built in parts; section 18 lists the stages. Last updated 2026-11-30.
 
 | Part | State | Covers |
 |------|-------|--------|
@@ -20,8 +20,9 @@ The work is built in parts; section 18 lists the stages. Last updated 2026-11-27
 | Stage 3 | Done | `PATCH /meetings/{id}` (meeting and turn metadata in one transaction), `POST /meetings/{id}/retry`, full `ingestion_status` |
 | Stage 4 | Done | Ingest page (Fireflies panel, disconnect dialog, Ingestion status with retry), Meetings page (Move to project, deletion label) |
 | Stage 5 | Done | Login survives refresh: `mi_session` cookie via CCv2, `GET /auth/session`, `POST /auth/refresh`, `SESSION_IDLE_TIMEOUT_MINUTES`, `SESSION_COOKIE_PERSISTENT`; verified in a headless browser |
+| UI redesign | Done | Shared look (section 14.7); Meetings page Library and Failed views with every meeting action; read-only Ingest status; login page without navbar; account menu in the navbar (decision D8 revised) |
 
-Part 3 is the **no-Redis version** (decision D11): an earlier draft used Redis and separate arq worker processes, and both are removed. Migrations `c4e8a1f20b93` (timestamps, section 5.4) and `d7a9c3e15b42` (queue and logout columns, section 5) are applied to the local staging database `meeting_intel_staging` (port 5434). The Fireflies stages (1 to 4) and stage 5 are not started.
+Part 3 is the **no-Redis version** (decision D11): an earlier draft used Redis and separate arq worker processes, and both are removed. Migrations `c4e8a1f20b93` (timestamps, section 5.4) and `d7a9c3e15b42` (queue and logout columns, section 5) are applied to the local staging database `meeting_intel_staging` (port 5434). Stages 1 to 5 and the later migrations (`f2b8d6a40c71`, `a8c5e2d91f36`, `b3d7f1a26e58`) are applied there too.
 
 ---
 
@@ -44,7 +45,7 @@ The chatbot needs **no changes** to its pipeline (only its meeting filter change
 | D5 | Database and services | **No new tables and no new services.** New columns are added to the existing `users` and `meetings` tables, and the platform stays four services: Postgres, engine, backend, frontend. |
 | D6 | Auto-sync method | **Polling** (assumed, see section 17, Q1). |
 | D7 | How the account is linked | The user's **Fireflies API key**, not an OAuth "Sign in with Fireflies" redirect. Fireflies documents API keys as the only way to authenticate to its API; its OAuth server issues tokens for its MCP server, which it documents for AI assistants. Evidence in section 20. |
-| D8 | Where ingestion status is shown | The **Ingest page** is the single place for ingestion: linking, syncing, link submission, and the status of every meeting (queued, processing, processed, failed, skipped) with retry. The **Meetings page** only shows processed meetings: browse them, read transcripts, assign projects. |
+| D8 | Where ingestion status and meeting actions are shown | The **Ingest page** is for getting meetings in and watching them: linking, syncing, link submission, and a read-only status of every meeting (queued, processing, processed, failed). The **Meetings page** holds every action on a meeting: the **Library** view (processed meetings: browse, read transcripts, Ask about it, Move to project, Delete) and the **Failed** view (failed meetings: Retry, Delete). Revised 2026-11-27 with the UI redesign (section 14). |
 | D9 | Failed and skipped meetings | Failed meetings are retried automatically, at most once an hour, for 7 days after the first failure; then only the **Retry** button retries them. A meeting whose transcript Fireflies no longer has is marked **Skipped**, kept visible with the reason, and not retried automatically. Failure handling never deletes a meeting. Section 10.1. |
 | D10 | Meetings deleted or edited in Fireflies | A full sync every `FIREFLIES_FULL_SYNC_DAYS` (7) picks up edited transcripts and schedules synced meetings that are no longer in Fireflies for deletion after the same 7-day retention as a disconnect. They are kept if they reappear (section 9, step 6). |
 | D11 | Background processing | An **in-process runner** in the backend (`app/services/ingest_runner.py`, started in the FastAPI lifespan) ingests meetings. Its queue is the existing `meetings` table (`ingest_requested_at`, `ingest_claimed_at`; section 23.1). Redis plus a separate arq worker was rejected on 2026-11-27 because it adds services to run. Costs accepted: raw audio/video uploads are best effort (section 13), rate-limit counters are per process (23.3), and logout signs the user out on every device (23.8). |
@@ -307,7 +308,7 @@ Further rules:
 - `record_failure` always sets `updated_at = now()`, even when the reason text is unchanged, so every attempt moves it.
 - `updated_at` also changes on other edits (project change, deletion scheduled or cancelled). For retry spacing this is safe: such an edit can only **delay** the next automatic retry by up to an hour, never cause an extra one.
 - A `PROCESSED` meeting is never turned into `FAILED` (existing rule, kept). A `QUEUED` meeting becomes `FAILED` when its ingestion fails.
-- **Failure handling never deletes a meeting.** Skipped and failed meetings stay listed on the Ingest page with their reason until a retry succeeds. They are removed only by the 7-day purge, which applies to synced meetings only: after a disconnect (section 12), or when a full sync finds them no longer in Fireflies (section 9, step 6). Users can also delete a meeting themselves (section 25).
+- **Failure handling never deletes a meeting.** Skipped and failed meetings stay listed with their reason (Ingest page status table, and the Meetings page Failed view where they are retried or deleted) until a retry succeeds. They are removed only by the 7-day purge, which applies to synced meetings only: after a disconnect (section 12), or when a full sync finds them no longer in Fireflies (section 9, step 6). Users can also delete a meeting themselves (section 25).
 - "Skipped" can only occur when a transcript is fetched **by ID** (link ingestion, automatic retry, Retry button). The sync's listing only returns transcripts that exist and are visible, so a sync never produces a skipped meeting. (Meetings that disappear from Fireflies are handled by reconciliation, section 9 step 6.)
 
 **Automatic retries** (the scheduled loop requests them, section 11; the runner processes them):
@@ -392,13 +393,12 @@ New methods, each with the existing 401 handling: `fireflies_connect(password, a
 
 ### 14.2 Ingest page (`app_pages/ingest.py`)
 
-The Ingest page holds everything about getting meetings in, in three sections from top to bottom:
+The Ingest page holds everything about getting meetings in. Layout (UI redesign, 2026-11-27):
 
-1. **Fireflies account** (below)
-2. **Add a meeting by link**: the existing form
-3. **Ingestion status** (section 14.4)
+1. Top row, two cards side by side: **Fireflies** (left, below) and **Add a meeting** (right).
+2. Below them: the **Ingestion status** card (section 14.4).
 
-The page header subtitle changes from "Submit a recording or Fireflies link for background transcription." to "Connect Fireflies, add meetings by link, and track every ingestion."
+Page header: title "Ingest", subtitle "Connect Fireflies, add meetings by link, and follow every ingestion." The old "How it works" box and "Supported URL formats" expander are removed; the supported formats are the help tooltip of the Meeting link field.
 
 #### Section 1: Fireflies account
 
@@ -407,41 +407,50 @@ The page header subtitle changes from "Submit a recording or Fireflies link for 
   - The steps shown next to it: "Log in to Fireflies, copy the API key on that page, paste it here."
   - An optional **Sync project** field (existing projects, "No project" (the default), "Add new project…"), with the caption "All meetings synced from this Fireflies account go into this project. Leave as No project to sort them later on the Meetings page."
   - An API key password field, a **Your platform password** field (confirms it is really the account owner, section 8), and a **Connect** button. Both fields are cleared right after **Connect** is pressed, whether linking succeeds or fails, and neither value is written to Streamlit session state (section 6.3).
+- The card title is "Fireflies" with the connection state as a pill: **Not connected** (grey), **Connected** (green) or **Syncing** (blue).
 - **Linked**:
-  - Account email.
-  - **Sync project** selector (existing projects, "No project", "Add new project…") showing the current value; saving calls `PATCH /fireflies/settings`. Caption: "New meetings from Fireflies go into this project. Meetings already stored keep their project; change those on the Meetings page."
-  - **Auto-sync** toggle (calls `PATCH /fireflies/settings`).
-  - **Sync now** button, disabled while a sync is running.
-  - Status line: "Syncing… last activity {sync_heartbeat_at}", or "Last synced {finished_at}" with the counts from `last_sync_result` (queued for ingestion, unchanged, skipped because another account owns the meeting), or its error. `stopped_meeting_cap` shows "Stopped after {N} meetings (server limit). The next sync continues." `stopped_account_error` shows Fireflies' own message (for example "You need to be subscribed to a paid plan to perform this action") and "Auto-sync was turned off." A full sync with `removed_from_fireflies > 0` adds "{N} meetings are no longer in your Fireflies account and will be deleted on {date}." Meetings a sync queued show in **Ingestion status** as Queued and Processing; details of each failed meeting are there too.
+  - Account email under the title.
+  - One action row: **Sync now** (primary, disabled while a sync is running) and a **Settings** menu (`st.popover`).
+  - Below it, side by side: the **Auto-sync** toggle (calls `PATCH /fireflies/settings`) and the **Bring back deleted meetings (N)** toggle (section 25).
+  - The **Settings** menu holds the **Sync project** selector (existing projects, "No project", "Add new project…") with a **Save project** button that calls `PATCH /fireflies/settings` (caption: "New meetings from Fireflies go into this project. Meetings already stored keep their project; change those on the Meetings page."), then a divider and **Disconnect** (styled as a destructive action).
+  - Status line: "Syncing… last activity {sync_heartbeat_at}", or "Last synced {finished_at}" with the counts from `last_sync_result` (queued for ingestion, unchanged, and "skipped because another account owns the meeting" only when that count is above 0), or its error. `stopped_meeting_cap` shows "Stopped after {N} meetings (server limit). The next sync continues." `stopped_account_error` shows Fireflies' own message (for example "You need to be subscribed to a paid plan to perform this action") and "Auto-sync was turned off." A full sync with `removed_from_fireflies > 0` adds "{N} meetings are no longer in your Fireflies account and will be deleted on {date}." Meetings a sync queued show in **Ingestion status** as Queued and Processing; details of each failed meeting are there too.
   - If `skipped_other_account_meetings` is not empty: an expander "{N} meetings skipped: already in another account on this platform" listing their titles. These meetings are not stored for this account, so they cannot appear in **Ingestion status**.
   - While a sync runs, the panel refreshes every 5 s (`st.fragment(run_every=5)`).
-  - **Disconnect** button opening a confirmation dialog (`st.dialog`) with this text: "Disconnecting removes your Fireflies API key from this platform now. The {N} meetings synced from Fireflies will be permanently deleted on {date} (7 days from now). Meetings you added by link are not affected. Reconnecting the same Fireflies account before then keeps them. Your key still works at Fireflies: to revoke it, regenerate it in Fireflies (Integrations → Fireflies API)." The dialog has a **Your platform password** field and the buttons **Cancel** and **Disconnect**; a wrong password shows "Incorrect password." and keeps the dialog open.
+  - **Disconnect** (in the Settings menu) opens a confirmation dialog (`st.dialog`) with this text: "Disconnecting removes your Fireflies API key from this platform now. The {N} meetings synced from Fireflies will be permanently deleted on {date} (7 days from now). Meetings you added by link are not affected. Reconnecting the same Fireflies account before then keeps them. Your key still works at Fireflies: to revoke it, regenerate it in Fireflies (Integrations → Fireflies API)." The dialog has a **Your platform password** field and the buttons **Cancel** and **Disconnect**; a wrong password shows "Incorrect password." and keeps the dialog open.
 - If `pending_deletion` is set: a warning "{N} synced meetings will be deleted on {date}." This shows whether or not an account is currently linked.
 
-#### Section 2: Add a meeting by link
+#### Add a meeting card
 
-- The form is unchanged.
-- The message after a successful submission changes from "Processing is asynchronous. Check the **Meetings** page in a moment to see new meetings; a failed ingestion is listed there with its error." to "Processing runs in the background. The meeting appears in **Ingestion status** below as Queued, then Processing, then Processed or failed."
+- Fields: **Meeting link**, **Title (optional)** and **Project** side by side (existing projects, "Add new project…" which shows a **New project name** field), and an **Add meeting** button. Submission calls the same `POST /ingest` as before.
+- After a successful submission: "Queued. It appears in Ingestion status below as Queued, then Processing, then Processed or Failed." An already stored meeting shows "This meeting is already in your library. It is only re-processed if its transcript has changed in Fireflies."
 - A submitted link appears in **Ingestion status** at once: a new meeting as **Queued** (then **Processing**, then Processed or failed); an already stored meeting keeps its current row while it is re-checked (a Processed meeting stays Processed).
 
-### 14.3 Meetings page (`app_pages/meetings.py`)
+### 14.3 Meetings page (`app_pages/meetings.py`, `ui/meeting_actions.py`)
 
-The Meetings page is for **processed meetings only**: browse them, read their transcripts and assign projects. Questions are asked on the Assistant page, as today.
+The Meetings page holds every action on a meeting. A switch at the top (`st.segmented_control`) chooses the view: **Library ({N})** or **Failed ({N})**. Other pages open a view by setting `st.session_state.meetings_view` to `"library"` or `"failed"` before switching page.
 
-- Lists `ingestion_status = processed` meetings only (`QUEUED` and `FAILED` meetings are hidden; a `PROCESSED` meeting being re-checked stays listed).
-- **Removed:** the red "N ingestions failed. Submit the link again on the Ingest page to retry." box and its list of failures. That information is on the Ingest page (section 14.4).
-- Project filter gains a **"No project"** option so synced meetings are easy to find and sort.
-- Meeting detail gains a **project selector** (existing projects, "No project", "Add new project…") that calls `PATCH /meetings/{id}`.
-- Meetings with `purge_at` show "Will be deleted on {date}." (implemented in stage 4 without the reason text: the meeting list does not carry enough data to tell a disconnect from a Fireflies deletion reliably; the Fireflies panel on the Ingest page shows which applies). The project selector in the meeting detail is labelled "Move to project".
-- The source of a meeting (link or Fireflies) is not shown here; it is a column of the Ingest page table.
+**Library** (processed meetings only: `status = 'PROCESSED'`; a meeting being re-checked stays listed):
+- Two panes. Left: a search box (title), a project filter (All projects, No project, each project) and a scrollable list of meetings, one clickable row each (title; date · project · turns). The first listed meeting is selected when none is. Right: the selected meeting.
+- Detail header: title; date, the project as a pill ("No project" when none) and "From Fireflies" or "From Link"; an **Ask about it** button (primary, scopes the Assistant to this meeting); a **Manage** menu (`st.popover`) with **Move to project** (existing projects, "No project", "Add new project…", **Save project** calls `PATCH /meetings/{id}`), a divider and **Delete meeting** (destructive style, dialog of section 25).
+- Meetings with `purge_at` show "Will be deleted on {date}." (the meeting list does not carry enough data to tell a disconnect from a Fireflies deletion reliably; the Fireflies card on the Ingest page shows which applies).
+- Count tiles (Held on, Turns, Speakers, Duration), then the tabs **Summary**, **Transcript**, **Speakers**, unchanged.
+- No meetings: an empty state with a **Go to Ingest** button.
 
-### 14.4 Ingest page, Section 3: Ingestion status
+**Failed** (every `status = 'FAILED'` meeting; those not retried automatically first, then newest update first):
+- Caption: "Meetings marked Retrying are retried automatically. The others need you: fix the cause and press Retry, or delete them. Select rows to act on them."
+- Table with row selection (`selection_mode="multi-row"`): Meeting, Source, Status (coloured by group), Reason, Next step, Last updated.
+- **Retry** calls `retry_meeting` for each selected row whose `ingestion_status` is `retrying`, `retries_stopped` or `skipped`, and reports the outcome message of section 14.4's former Retry rule ("{N} queued for retry." plus the 409 explanations). **Delete** opens one password dialog for the batch, then reports "{N} deleted." (section 25).
+- No failed meetings: the empty state "No failed meetings".
 
-Data: `GET /meetings/` (every meeting of the account, all statuses).
+### 14.4 Ingest page: Ingestion status (read-only)
 
-**Count tiles** (one row): Queued · Processing · Processed · Retrying · Retries stopped · Skipped, counted by `ingestion_status`.
+Data: `GET /meetings/` (every meeting of the account, all statuses). This card shows status only; Retry and Delete are on the Meetings page, Failed view (section 14.3, decision D8).
 
-**Filters**: Status (All, Queued, Processing, Processed, Retrying, Retries stopped, Skipped) and Source (All, Link, Fireflies). A **Refresh** button reloads the data.
+**Count tiles** (one row): Processed · Queued · Processing · Retrying · Needs attention. Retrying = `ingestion_status = retrying`; Needs attention = `retries_stopped` or `skipped`. A tile is coloured by its group (green, grey, blue, amber, red) only when its count is above 0.
+
+When any meeting is Retrying or Needs attention: the line "{N} failed. Retry or delete failed meetings on the Meetings page, in the Failed view." with an **Open Failed view** link button.
+
+**Filters**: Status (All, Processed, Processing, Queued, Retrying, Needs attention) and Source (All, Link, Fireflies). A **Refresh** button in the card header reloads the data.
 
 **Table** (`st.dataframe`, which shows values as plain text), sorted by last updated, newest first:
 
@@ -452,23 +461,30 @@ Data: `GET /meetings/` (every meeting of the account, all statuses).
 | Project | Project name, or "—" for none |
 | Status | "Queued" · "Processing" · "Processed" · "Failed, retrying until {retry_until}" · "Failed, retries stopped" · "Skipped, not available in Fireflies" |
 | Reason | The stored `summary` for failed and skipped meetings (also while they are Queued or Processing for a retry); empty for processed meetings and for brand-new queued ones |
+| Next step | `next_step` from the backend for failed meetings (section 26); empty otherwise |
 | Last updated | `updated_at`: the last change of any kind to the meeting (section 8) |
 
-**Retry**:
-- The table uses row selection (`on_select="rerun"`, `selection_mode="multi-row"`). Streamlit tables cannot hold a button per row; selection plus one button is the supported pattern and allows retrying several meetings at once.
-- A **Retry selected** button calls `retry_meeting` for each selected row whose `ingestion_status` is `retrying`, `retries_stopped` or `skipped`. Queued, Processing and Processed rows are not retried.
-- Afterwards a message reports the outcome: "{N} queued for retry." plus, when relevant, "{M} already processed, not retried.", "{Q} already queued or processing.", "{K} synced meetings need Fireflies reconnected before they can be retried." and "{J} were retried less than a minute ago; try again shortly." (the 409s from section 8). Results appear in the table after processing; use **Refresh**.
+The Status cell is coloured by group, with the same colours as the tiles. The table has no row selection.
+
+**Retry outcome message** (shown on the Meetings page, Failed view): "{N} queued for retry." plus, when relevant, "{M} already processed, not retried.", "{Q} already queued or processing.", "{K} synced meetings need Fireflies reconnected before they can be retried." and "{J} were retried less than a minute ago; try again shortly." (the 409s from section 8). Queued, Processing and Processed rows are not retried.
 
 **Auto-refresh**: while a sync is running, or any row is Queued or Processing, this section and the Fireflies section refresh every 5 s (`st.fragment(run_every=5)`). Otherwise the data is reloaded with **Refresh** or when the page is opened.
 
 ### 14.5 Overview page (`app_pages/overview.py`)
 
-- The warning "{N} meeting ingestion(s) failed. See the **Meetings** page for details." becomes "{N} meeting ingestion(s) failed or were skipped. See **Ingestion status** on the **Ingest** page."
+- When any meeting is in the Needs attention group (`retries_stopped` or `skipped`): a red banner "{N} failed meeting(s) need(s) your action. They are not retried automatically." with a **Review** button that opens the Meetings page, Failed view.
+- The quick Ask box, then count tiles: Meetings (ready to query), Projects, Speaker turns (with the average per meeting), In progress (queued or processing).
+- Two cards: **Meetings by project** (bar chart, "No project" for none) and **Recent meetings** (the 8 newest by meeting date as clickable rows: title; date · project · turns; a click opens it in the Meetings Library), with an **All meetings** link when there are more.
+- No meetings: an empty state with a **Go to Ingest** button.
 - Meeting counts and lists on this page include only `PROCESSED` meetings (section 5.2).
 
 ### 14.6 Rendering rule
 
-Every title, project name, reason, email and transcript text that new UI code puts into HTML (`st.markdown(..., unsafe_allow_html=True)`) goes through the existing `esc()` (`utils/formatting.py`), as the current pages already do. Text shown with `st.dataframe`, `st.text`, `st.caption` or widget labels needs no escaping.
+Every title, project name, reason, email and transcript text that new UI code puts into HTML (`st.markdown(..., unsafe_allow_html=True)`) goes through the existing `esc()` (`utils/formatting.py`), as the current pages already do. Text shown with `st.dataframe`, `st.text` or `st.caption` needs no escaping. A meeting title or project name put into a widget label (the clickable list rows) goes through `md_escape()` (`utils/formatting.py`), because labels render Markdown.
+
+### 14.7 Shared look (UI redesign, 2026-11-27)
+
+The navbar is unchanged. Every page uses the same building blocks from `ui/components.py` and `ui/css/04_pages.css`: `page_header` (title and one-line description), cards (any `st.container` whose key starts with `card_`), `section_title`, `stat_tiles` (compact count tiles), `pill_html` (status pills), `empty_state`, clickable list rows (buttons inside the `recent_rows` and `meeting_list` containers) and destructive buttons (any button whose key starts with `danger_`). One colour per ingestion group, defined once in `GROUP_TONE`: processed green, queued grey, processing blue, retrying amber, needs attention red. The account menu (`ui/shell.py`: the user's name, with "Signed in as {email}" and **Log out** inside) is rendered once per page and pinned by CSS into the top-right corner of the navbar, left of Streamlit's ⋮ menu; Streamlit's local-only Deploy button is hidden there. Only the Assistant page has a sidebar (Search scope and Conversation); Overview, Meetings and Ingest have none. The login page (`ui/auth.py`, `ui/css/05_auth.css`) has no navbar (it appears only after login or sign-up): the app name and a brand panel on the left, and a sign-in card with a Log in / Sign up toggle on the right.
 
 ---
 
@@ -1160,7 +1176,7 @@ Users can delete a meeting themselves. Option A was chosen: a deleted **synced**
 
 **Bringing deleted meetings back:** a manual sync (`POST /fireflies/sync`, optional body `{"include_deleted": bool}`, default false; auto-sync always false) with `include_deleted` restores each listed meeting that has `excluded_at` set: `excluded_at = NULL`, `status = 'QUEUED'`, `ingest_requested_at = now()`, `failure_kind`, `retry_until`, `summary` and `content_hash` cleared; source and project stay. It counts as `restored` (new key in the sync result) and in `new_or_updated`. The status object has `deleted_meetings` (count of the user's meetings with `excluded_at` set); the Ingest page shows the toggle "Bring back deleted meetings (N)" next to the Auto-sync toggle, only when N > 0. It is off by default, applies to the next Sync now only (auto-sync never brings deleted meetings back) and turns itself off after that sync. A sync with `include_deleted` is always a **full** sync: deleted meetings are usually older than an incremental sync's window, so an incremental listing would never return them. A full sync that finds a deleted meeting's marker also clears its `purge_at`, so the marker is kept and a purge cannot let a later sync re-add it. Connecting resets the sync cursors, so the first sync after connecting is full (section 12).
 
-**UI:** Meetings page meeting detail has **Delete meeting** (confirmation dialog with the platform password). The Ingest page's Ingestion status table has **Delete selected** for any rows (one password for the batch, then a summary).
+**UI:** Meetings page, Library view: the meeting detail's **Manage** menu has **Delete meeting** (confirmation dialog with the platform password). Meetings page, Failed view: **Delete** for the selected rows (one password for the batch, then a summary). The Ingest page has no delete action (decision D8).
 
 ---
 
@@ -1171,5 +1187,5 @@ Every failed ingestion records its exact cause in `meetings.failure_kind` (`Stri
 - **Reason** (`summary`): what went wrong, one short sentence. **Next step**: what the user should do. **Status**: the label shown in the Ingest table.
 - **16 causes, 9 permanent.** Permanent causes (no transcript, not found, no access, key rejected, not connected, key unreadable, Fireflies account problem, invalid request, engine rejected the content) get `retry_until = NULL` and are never retried automatically; the user deletes the meeting or fixes the cause and presses Retry. Temporary causes (rate limit, Fireflies or engine unreachable, time limit, embeddings failed, database error, unexpected error) keep the 7-day hourly retry window; when it closes, Next step becomes "Press Retry, or delete it."
 - **No transcript:** the orchestrator checks the transcript before calling the AI engine; a meeting with no sentence containing text is recorded as `no_transcript` immediately, with no engine or Gemini call, and its content hash is stored so a sync re-queues it only if its content in Fireflies changes.
-- **API:** meetings expose `failure_kind`, `status_label` and `next_step`. **Ingest table:** Status = `status_label`, Reason = `summary`, a new **Next step** column; tiles Processed, Queued, Processing, Retrying, **Needs attention**.
+- **API:** meetings expose `failure_kind`, `status_label` and `next_step`. **Ingest table:** Status = `status_label`, Reason = `summary`, a new **Next step** column; tiles Processed, Queued, Processing, Retrying, **Needs attention**. The same Status, Reason and Next step columns appear in the Meetings page Failed view, where Retry and Delete are (section 14.3).
 - Failures recorded before this change have no `failure_kind`; they show their old reason until they are retried.

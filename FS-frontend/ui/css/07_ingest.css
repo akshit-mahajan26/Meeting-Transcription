@@ -1,0 +1,69 @@
+/* --- Ingest page: Fireflies card, Add a meeting card, Ingestion status --- */
+
+/* One spacing rhythm inside every Ingest card: --ing-gap between all internal components */
+.st-key-card_fireflies, .st-key-card_add, .st-key-card_status { --ing-gap: 1rem; }
+/* Fragment wrappers and nested blocks use the same gap instead of Streamlit's default */
+.st-key-card_fireflies [data-testid="stVerticalBlock"],
+.st-key-card_add [data-testid="stVerticalBlock"],
+.st-key-card_status [data-testid="stVerticalBlock"] { gap: var(--ing-gap); }
+/* No stray element margins: the gap alone spaces components.
+   Streamlit gives every markdown block margin-bottom: -1rem, which pulls the next component up into it. */
+.st-key-card_fireflies [data-testid="stMarkdownContainer"],
+.st-key-card_add [data-testid="stMarkdownContainer"],
+.st-key-card_status [data-testid="stMarkdownContainer"] { margin-bottom: 0; }
+.st-key-card_fireflies [data-testid="stMarkdownContainer"] > *:last-child,
+.st-key-card_add [data-testid="stMarkdownContainer"] > *:last-child,
+.st-key-card_status [data-testid="stMarkdownContainer"] > *:last-child,
+.st-key-card_status .tiles { margin-top: 0; margin-bottom: 0; }
+
+/* The two top cards are each as tall as their own content (no forced equal height, so no empty space) */
+.st-key-card_fireflies, .st-key-card_add { padding: 1.4rem 1.5rem; gap: var(--ing-gap); }
+.st-key-ff_foot, .st-key-add_foot {
+  padding-top: var(--ing-gap); border-top: 1px solid var(--border);
+}
+.st-key-ff_foot [data-testid="stCaptionContainer"], .st-key-ff_foot [data-testid="stCaptionContainer"] > * { margin: 0; }
+/* Status lines in the footer stack tightly as one group */
+.st-key-ff_foot [data-testid="stVerticalBlock"] { gap: 0.2rem; }
+
+/* Card head: icon tile + title/subtitle */
+.ing-head { display: flex; align-items: center; gap: 0.85rem; }
+.ing-icon {
+  flex: none; width: 38px; height: 38px; border-radius: 11px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #A5B4FC; background: rgba(99, 102, 241, 0.14); border: 1px solid rgba(99, 102, 241, 0.3);
+}
+.ing-head .section-title { display: flex; align-items: center; gap: 0.5rem; }
+.st-key-ff_head { justify-content: space-between; }
+.st-key-ff_head [data-testid="stPopover"] { flex: none; }
+
+/* Linked account row */
+.ff-account {
+  display: flex; align-items: center; gap: 0.8rem; min-width: 0;
+  padding: 0.7rem 0.85rem; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border);
+}
+.ff-avatar {
+  flex: none; width: 36px; height: 36px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 600; font-size: 0.95rem; color: #FFFFFF;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+.ff-account-text { display: flex; flex-direction: column; min-width: 0; }
+.ff-account-label { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--faint); }
+.ff-account-email { font-size: 0.9rem; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Toggles side by side, set apart from the account box above */
+/* Wide gap side by side; when they wrap onto two rows, the rows stay close together */
+.st-key-ff_options { column-gap: 2.5rem; row-gap: 0.75rem; padding: 0 0.2rem; }
+.st-key-ff_options > div { width: auto; flex: none; }
+
+/* Ingestion status */
+.st-key-card_status { padding: 1.4rem 1.5rem; gap: var(--ing-gap); }
+.st-key-ing_status_head { justify-content: space-between; }
+.st-key-card_status .tile { background: var(--surface-2); padding: 0.85rem 1rem; }
+.st-key-card_status .tile[class*="tone-"] {
+  background: var(--tone-bg); border-color: color-mix(in srgb, var(--tone) 28%, transparent);
+}
+.st-key-ing_failed_note {
+  justify-content: space-between; padding: 0.55rem 0.6rem 0.55rem 0.95rem; border-radius: 12px;
+  background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.28);
+}
+.ing-note { font-size: 0.85rem; color: #FCD34D; }

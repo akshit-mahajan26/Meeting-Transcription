@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import streamlit as st
 from services.api_client import api_client
-from ui.components import page_header, section_title
+from ui.components import page_header
 from ui.fireflies_panel import render_fireflies_panel
 from ui.ingestion_status import render_ingestion_status
 from ui.state import known_projects, load_meetings, refresh_data, register_project
 
 ADD_NEW = "Add new project…"
+ICON_PLUS = (
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" '
+    'stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>'
+)
 LINK_HELP = (
     "Supported: a Fireflies meeting link (https://app.fireflies.ai/view/Title::ID or /view/ID), "
     "or a direct .mp3, .mp4, .wav or .m4a URL."
@@ -17,7 +21,12 @@ LINK_HELP = (
 
 
 def _add_meeting(projects: list[str]) -> None:
-    section_title("Add a meeting", "Paste a Fireflies meeting link or a direct recording URL.")
+    st.markdown(
+        f'<div class="ing-head"><span class="ing-icon">{ICON_PLUS}</span><div>'
+        '<div class="section-title">Add a meeting</div>'
+        '<div class="section-sub">Paste a Fireflies meeting link or a direct recording URL.</div></div></div>',
+        unsafe_allow_html=True,
+    )
     link = st.text_input(
         "Meeting link", placeholder="https://app.fireflies.ai/view/Meeting-Title::01KT43KCH4XRVKJT1E65YNT051",
         help=LINK_HELP,
@@ -31,7 +40,8 @@ def _add_meeting(projects: list[str]) -> None:
     if choice == ADD_NEW:
         project_id = st.text_input("New project name", placeholder="e.g. proj-marketing-q4").strip()
 
-    if not st.button("Add meeting", type="primary", icon=":material/add:"):
+    foot = st.container(horizontal=True, horizontal_alignment="right", key="add_foot")
+    if not foot.button("Add meeting", type="primary", icon=":material/add:"):
         return
     if not link.strip():
         st.warning("Paste a meeting link.", icon=":material/link_off:")

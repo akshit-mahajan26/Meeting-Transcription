@@ -96,19 +96,22 @@ def status_styler(df: pd.DataFrame, groups: list[str]):
 def _body() -> None:
     meetings = load_meetings()
     counts = count_by_status(meetings)
-    head, refresh_col = st.columns([5, 1], vertical_alignment="bottom")
+    head = st.container(horizontal=True, vertical_alignment="center", key="ing_status_head")
     with head:
         section_title("Ingestion status", "Every meeting in your account and where it is in processing.")
-    if refresh_col.button("Refresh", icon=":material/refresh:", key="ing_refresh", width="stretch"):
+    if head.button("Refresh", icon=":material/refresh:", key="ing_refresh"):
         refresh_data()
         st.rerun()
     stat_tiles([(STATUS_LABELS[k], counts.get(k, 0), GROUP_TONE[k] if counts.get(k) else None, "") for k in TILES])
 
     failed = counts.get("retrying", 0) + counts.get("needs_attention", 0)
     if failed:
-        note, open_col = st.columns([4, 1.2], vertical_alignment="center")
-        note.caption(f"{failed} failed. Retry or delete failed meetings on the Meetings page, in the Failed view.")
-        if open_col.button("Open Failed view", icon=":material/arrow_forward:", key="ing_open_failed", type="tertiary"):
+        note = st.container(horizontal=True, vertical_alignment="center", key="ing_failed_note")
+        note.markdown(
+            f'<div class="ing-note">{failed} failed. Retry or delete failed meetings on the Meetings page, '
+            "in the Failed view.</div>", unsafe_allow_html=True,
+        )
+        if note.button("Open Failed view", icon=":material/arrow_forward:", key="ing_open_failed", type="tertiary"):
             st.session_state.meetings_view = "failed"
             go("meetings")
 
