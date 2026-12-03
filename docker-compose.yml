@@ -1,7 +1,8 @@
 # Meeting Intelligence stack.
 # Only the frontend publishes a port (8501). Postgres, the engine and the backend are reachable
-# only on the internal network. In production put an HTTPS reverse proxy with WebSocket support
-# (Streamlit needs it) in front of the frontend; do not expose any other service.
+# only on the internal network. The frontend is nginx: it serves the React app and proxies /api to the
+# backend, so the browser talks to one origin. In production put an HTTPS reverse proxy in front of the
+# frontend; do not expose any other service.
 # The backend trusts X-Forwarded-For only from the frontend's fixed address (FORWARDED_ALLOW_IPS).
 
 services:
@@ -50,9 +51,6 @@ services:
 
   frontend:
     build: ./FS-frontend
-    env_file: ./FS-frontend/.env
-    environment:
-      FASTAPI_BACKEND_URL: http://backend:8000
     ports:
       - "8501:8501"
     depends_on:

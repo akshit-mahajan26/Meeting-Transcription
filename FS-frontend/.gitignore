@@ -1,20 +1,12 @@
-# Bytecode & Caches
-__pycache__/
-*.py[cod]
-
-# Virtual Environment
-.venv/
+# Dependencies & build output
+node_modules/
+dist/
+*.tsbuildinfo
 
 # Environment Variables
 .env
 .env.*
 !.env.example
-
-# Streamlit Secrets
-.streamlit/secrets.toml
-
-# Test caches
-.pytest_cache/
 
 # Logs & Databases
 *.log

@@ -7,13 +7,16 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    env:
-      FASTAPI_BACKEND_URL: http://localhost:8000
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.11"
-      - run: uv sync --frozen
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
       - name: Tests
-        run: uv run pytest -q
+        run: npm test
+      - name: Build
+        run: npx vite build
