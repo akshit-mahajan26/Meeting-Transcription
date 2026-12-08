@@ -43,6 +43,7 @@ class StatusResponse(BaseModel):
     last_sync_result: dict[str, Any] | None
     pending_deletion: PendingDeletion | None
     deleted_meetings: int = 0
+    retention_days: int  # MEETING_RETENTION_DAYS, shown in the disconnect dialog
 
 
 class DisconnectResponse(BaseModel):

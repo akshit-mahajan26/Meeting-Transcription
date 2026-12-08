@@ -6,7 +6,7 @@ import logging
 from ..core.config import get_settings
 from ..core.crypto import SecretDecryptionError, decrypt_secret
 from ..core.database import SessionLocal, UserModel
-from .fireflies_client import FirefliesAPIError, FirefliesClient, classify_fireflies_error, get_fireflies_client
+from .fireflies_client import FirefliesAPIError, FirefliesClient, classify_fireflies_error, redact_url
 from .ingestion_failures import FirefliesDisconnected, record_failure
 from .pipeline_orchestrator import get_backend_pipeline_orchestrator
 
@@ -32,9 +32,9 @@ async def run_fireflies_ingest(
             api_key = await asyncio.to_thread(_owner_key, user_id)
         except SecretDecryptionError as exc:
             raise FirefliesDisconnected("The stored Fireflies key can no longer be read. Reconnect Fireflies.", kind="key_unreadable") from exc
-        if api_key is None and source == "fireflies_sync":
+        if api_key is None:  # every account uses only its own key; there is no shared server key
             raise FirefliesDisconnected("Fireflies is disconnected. Reconnect to retry this meeting.", kind="disconnected")
-        client = FirefliesClient(api_key=api_key) if api_key else get_fireflies_client()
+        client = FirefliesClient(api_key=api_key)
         is_link = source != "fireflies_sync"
         try:
             transcript_data = await client.fetch_transcript_by_id(
@@ -71,11 +71,15 @@ async def run_fireflies_ingest(
         await asyncio.to_thread(record_failure, user_id, transcript_id, project_id, title, exc, source)
 
 
-async def run_raw_media_upload(media_url: str, title: str | None) -> None:
-    """Submits an external recording to Fireflies for transcription. Never raises."""
+async def run_raw_media_upload(user_id: str, media_url: str, title: str | None) -> None:
+    """Submits an external recording to the owner's Fireflies account for transcription. Never raises."""
     logger.info("[Ingest Job] Submitting media file URL to Fireflies...")
     try:
-        result = await get_fireflies_client().upload_audio_from_url(audio_url=media_url, title=title)
+        api_key = await asyncio.to_thread(_owner_key, user_id)
+        if api_key is None:
+            logger.error(f"[Ingest Job] Fireflies is not connected; '{redact_url(media_url)}' was not uploaded.")
+            return
+        result = await FirefliesClient(api_key=api_key).upload_audio_from_url(audio_url=media_url, title=title)
         logger.info(f"[Ingest Job] Audio upload completed: {result}")
     except Exception as exc:
-        logger.error(f"[Ingest Job] Failed to upload audio file '{media_url}': {exc}", exc_info=True)
+        logger.error(f"[Ingest Job] Failed to upload audio file '{redact_url(media_url)}': {type(exc).__name__}")

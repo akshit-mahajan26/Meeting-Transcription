@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from ....api.deps import get_current_user
 from ....core.database import MeetingModel, UserModel, get_db
 from ....core.ratelimit import limit_by_user
+from ....services.fireflies_client import redact_url
 from ....services.ingest_runner import ingest_runner
 from ....services.ownership import claim_project, get_owned_meeting, meeting_taken
 
@@ -157,7 +158,7 @@ async def ingest_meeting_link(
     try:
         parsed_link = parse_meeting_link(url_str)
     except ValueError as val_err:
-        logger.warning(f"Rejected ingest-link request: {val_err} (URL: {url_str})")
+        logger.warning(f"Rejected ingest-link request: {val_err} (URL: {redact_url(url_str)})")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(val_err),
@@ -166,10 +167,17 @@ async def ingest_meeting_link(
     link_type = parsed_link["type"]
     identifier = parsed_link["id"]
 
+    if not user.fireflies_api_key_encrypted:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Connect your Fireflies account first, then add the meeting.",
+        )
+
     # 2. Queue the job for the in-process runner
     already_ingested = False
     if link_type == "FIREFLIES_DASHBOARD":
         effective_title = payload.title or parsed_link.get("title")
+        await run_in_threadpool(_assert_ids_available, db, user.id, identifier)  # 409 for another account's meeting
         existing = await run_in_threadpool(get_owned_meeting, db, user.id, identifier)
         already_ingested = existing is not None and existing.status == "PROCESSED"
         queued = await run_in_threadpool(_queue_meeting, db, user.id, identifier, payload.project_id, effective_title)
@@ -186,7 +194,7 @@ async def ingest_meeting_link(
             ingest_runner.wake()
     else:  # RAW_MEDIA
         queued = True
-        ingest_runner.submit_media(identifier, payload.title)
+        ingest_runner.submit_media(user.id, identifier, payload.title)
         msg = (
             f"Raw media recording from '{identifier}' submitted to Fireflies API "
             f"for asynchronous transcription."
@@ -195,7 +203,7 @@ async def ingest_meeting_link(
         msg = "This meeting is already being processed."
         already_ingested = False
 
-    logger.info(f"Accepted link ingestion for {link_type} ({identifier}).")
+    logger.info(f"Accepted link ingestion for {link_type} ({redact_url(identifier) if link_type == 'RAW_MEDIA' else identifier}).")
 
     return IngestLinkResponse(
         status="queued",

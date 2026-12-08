@@ -5,7 +5,7 @@ Implements the modular node functions executed within the ChatState StateGraph:
 1. Query understanding steps (load_context, rewrite_query, analyze_query, resolve_scope, lookup_records): resolve participant names, meeting boundaries, and query intent (catalog vs participant involvement vs content Q&A) from DB records. extract_filters_node runs them in sequence.
 2. embed_query_node: Generates 1536-dimensional query vector embeddings.
 3. vector_retrieval_node: Executes PostgreSQL pgvector cosine similarity search with metadata filtering.
-4. llm_synthesis_node: Synthesizes conversational response using OpenRouter LLM.
+4. llm_synthesis_node: Synthesizes conversational response using the Gemini LLM.
 5. format_citations_node: Maps retrieved transcript turns into Level 1 citation models.
 6. fallback_node: Handles zero-match scenarios with helpful conversational guidance.
 """

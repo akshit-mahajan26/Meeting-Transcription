@@ -7,8 +7,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Determine parent directories for environment file resolution
 ENGINE_DIR = Path(__file__).resolve().parent.parent.parent
-load_dotenv(ENGINE_DIR / ".env")
-load_dotenv(".env")
+# The .env file wins over variables already set in the shell or on the server. The engine's own file is loaded last,
+# so it also wins over a .env in the current folder. Without a file (Docker), the process environment is used.
+load_dotenv(".env", override=True)
+load_dotenv(ENGINE_DIR / ".env", override=True)
 
 
 class Settings(BaseSettings):
@@ -135,9 +137,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def check_production_secrets(self) -> "Settings":
-        """Production needs a strong shared secret with FS-backend (plan 23.8)."""
+        """Production needs a strong shared secret with FS-backend (plan 23.8) and a Gemini key."""
         if self.ai_engine_env.lower() == "production" and len(self.engine_api_key) < 32:
             raise ValueError("ENGINE_API_KEY must be at least 32 characters when AI_ENGINE_ENV=production")
+        # Without a key, embeddings are pseudo-vectors meant for tests only
+        if self.ai_engine_env.lower() == "production" and not (self.GEMINI_API_KEY or "").strip():
+            raise ValueError("GEMINI_API_KEY is required when AI_ENGINE_ENV=production")
         return self
 
     @property

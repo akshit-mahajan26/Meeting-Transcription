@@ -34,7 +34,7 @@ DUE_SYNCS_SQL = text(
 
 RETRIES_SQL = text(
     "UPDATE meetings SET ingest_requested_at = now(), updated_at = now() WHERE id IN ("
-    "SELECT id FROM meetings WHERE status = 'FAILED' AND retry_until > now() AND updated_at < now() - interval '1 hour' "
+    "SELECT id FROM meetings WHERE status = 'FAILED' AND retry_until > now() AND updated_at < now() - make_interval(mins => :minutes) "
     "AND ingest_requested_at IS NULL ORDER BY updated_at LIMIT 20 FOR UPDATE SKIP LOCKED)"
 )
 
@@ -50,7 +50,7 @@ def due_user_ids() -> list[str]:
 
 def request_retries() -> int:
     with SessionLocal() as db:
-        count = db.execute(RETRIES_SQL).rowcount
+        count = db.execute(RETRIES_SQL, {"minutes": settings.failed_retry_interval_minutes}).rowcount
         db.commit()
         return int(count or 0)
 

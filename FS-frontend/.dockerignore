@@ -10,3 +10,5 @@ __pycache__/
 .git/
 tests/
 *.db
+.streamlit/secrets.toml
+node_modules/

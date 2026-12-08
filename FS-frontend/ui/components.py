@@ -160,11 +160,6 @@ def _inject_popover_script() -> None:
 
 
 def render_assistant_message(msg: dict[str, Any]) -> None:
-    # pills = message_pills(msg)
-    # if pills:
-    #     st.markdown(pills, unsafe_allow_html=True)
-    # if msg.get("routing_reasoning"):
-    #     st.caption(f"DB scope: `{msg['routing_reasoning']}`", help="How the router scoped this query")
     st.markdown(msg.get("content", ""))
     render_citations(msg.get("citations") or [])
 

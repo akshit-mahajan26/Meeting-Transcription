@@ -7,8 +7,7 @@ from sqlalchemy.orm import Session
 from ....api.deps import get_current_user
 from ....core.config import Settings, get_settings
 from ....core.database import UserModel, get_db
-from ....core.ratelimit import limit_by_user
-from ....core.security import verify_password
+from ....core.ratelimit import check_password_throttled, limit_by_user
 from ....schemas.models import (
     MeetingListResponse,
     MeetingResponse,
@@ -143,7 +142,7 @@ async def delete_meeting(
     # Ownership/exclusion 404 comes first so a wrong password cannot probe other accounts' ids.
     await run_in_threadpool(service.ensure_deletable_target, meeting_id)
     # 403, not 401: the frontend logs the user out on any 401.
-    if not await run_in_threadpool(verify_password, body.password.get_secret_value(), user.password_hash):
+    if not await check_password_throttled(user, body.password.get_secret_value()):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Incorrect password.")
     kept = await run_in_threadpool(service.delete_meeting, meeting_id)
     return {"deleted": True, "kept_marker": kept}

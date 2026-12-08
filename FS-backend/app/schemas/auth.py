@@ -4,7 +4,8 @@ from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-MIN_PASSWORD_LENGTH = 6
+MIN_PASSWORD_LENGTH = 6  # login: accounts created before the signup minimum was raised
+SIGNUP_MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 72  # bcrypt ignores everything after 72 bytes
 
 
@@ -20,6 +21,10 @@ class Credentials(BaseModel):
         if not EMAIL_PATTERN.match(email):
             raise ValueError("Enter a valid email address.")
         return email
+
+
+class SignupCredentials(Credentials):
+    password: str = Field(..., min_length=SIGNUP_MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
 
 
 class UserResponse(BaseModel):

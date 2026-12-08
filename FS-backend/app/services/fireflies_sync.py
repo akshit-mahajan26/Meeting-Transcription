@@ -120,14 +120,14 @@ def _process_transcript(
 
 
 def _reconcile(user_id: str, seen_ids: list[str]) -> int:
-    """Step 6: schedule synced meetings missing from a completed full listing for deletion in 7 days."""
+    """Step 6: schedule synced meetings missing from a completed full listing for deletion after the retention period."""
     with SessionLocal() as db:
         removed = db.execute(
             text(
-                "UPDATE meetings SET purge_at = now() + interval '7 days' WHERE user_id = :u "
+                "UPDATE meetings SET purge_at = now() + make_interval(days => :days) WHERE user_id = :u "
                 "AND source = 'fireflies_sync' AND purge_at IS NULL AND id <> ALL(:seen)"
             ),
-            {"u": user_id, "seen": seen_ids},
+            {"u": user_id, "seen": seen_ids, "days": get_settings().meeting_retention_days},
         ).rowcount
         db.commit()
         return int(removed or 0)

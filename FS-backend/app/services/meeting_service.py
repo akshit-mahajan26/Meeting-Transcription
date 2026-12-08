@@ -14,7 +14,7 @@ from ..schemas.models import (
     SpeakerTurnResponse,
 )
 from . import failure_kinds
-from .fireflies_client import ROOT_DIR
+from .fireflies_client import ROOT_DIR, safe_filename
 from .ownership import OwnershipError, claim_project, get_owned_meeting, unscope_project_id
 
 logger = logging.getLogger(__name__)
@@ -81,7 +81,7 @@ class MeetingService:
         )
         live_claim = and_(
             MeetingModel.ingest_claimed_at.isnot(None),
-            MeetingModel.ingest_claimed_at > func.now() - timedelta(minutes=30),
+            MeetingModel.ingest_claimed_at > func.now() - timedelta(seconds=get_settings().ingest_claim_stale_seconds),
         )
         query = (
             self.db.query(
@@ -227,13 +227,10 @@ class MeetingService:
 
     def _remove_raw_transcript(self, meeting_id: str) -> None:
         try:
-            def _safe(value: str) -> str:
-                return "".join(c if c.isalnum() or c in ("-", "_", ".") else "_" for c in str(value))
-
             base = Path(self.settings.raw_transcripts_dir)
             if not base.is_absolute():
                 base = ROOT_DIR / base
-            (base / _safe(self.user_id) / f"{_safe(meeting_id)}.json").unlink(missing_ok=True)
+            (base / safe_filename(self.user_id) / f"{safe_filename(meeting_id)}.json").unlink(missing_ok=True)
         except Exception:
             logger.warning("Could not remove raw transcript for meeting %s", meeting_id)
 

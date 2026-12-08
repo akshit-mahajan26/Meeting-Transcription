@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from sqlalchemy import func
 
+from ..core.config import get_settings
 from ..core.database import MeetingModel, SessionLocal
 from .failure_kinds import KINDS, reason_text
 from .fireflies_client import FirefliesAPIError, classify_fireflies_error
@@ -67,14 +68,11 @@ def friendly_failure_reason(exc: BaseException) -> str:
     return reason_text(*failure_kind_for(exc))
 
 
-RETRY_WINDOW = timedelta(days=7)
-
-
 def record_failure(user_id: str, meeting_id: str, project_id: str | None, title: str | None, exc: Exception,
                    source: str = "link") -> None:
     """
     Leave a visible FAILED meeting (failure_kind plus its reason in `summary`) so a background failure is not silent.
-    Retryable kinds get retry_until = now() + 7 days only if it had none; permanent kinds clear it (no automatic
+    Retryable kinds get retry_until = now() + FAILED_RETRY_WINDOW_DAYS only if it had none; permanent kinds clear it (no automatic
     retry). no_transcript also stores the content hash so a sync can tell the content did not change.
     A meeting already PROCESSED is never touched. Never raises: recording must not mask the original error.
     """
@@ -82,7 +80,7 @@ def record_failure(user_id: str, meeting_id: str, project_id: str | None, title:
     reason = reason_text(key, detail)
     retryable = KINDS[key].retryable
     content_hash = getattr(exc, "content_hash", None) if key == "no_transcript" else None
-    new_retry_until = func.now() + RETRY_WINDOW
+    new_retry_until = func.now() + timedelta(days=get_settings().failed_retry_window_days)
     db = SessionLocal()
     try:
         meeting = get_owned_meeting(db, user_id, meeting_id)

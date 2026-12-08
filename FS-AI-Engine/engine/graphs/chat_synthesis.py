@@ -2,7 +2,7 @@
 FS-AI-Engine/graphs/chat_synthesis.py
 =====================================
 Answer-generation nodes of the chat pipeline:
-- llm_synthesis_node: Synthesizes conversational response using OpenRouter LLM.
+- llm_synthesis_node: Synthesizes conversational response using the Gemini LLM.
 - format_citations_node: Maps retrieved transcript turns into Level 1 citation models.
 - fallback_node: Handles zero-match scenarios with helpful conversational guidance.
 """
@@ -34,7 +34,7 @@ logger = logging.getLogger("fs-ai-engine.chat_graph")
 
 
 def get_system_prompt(now_utc: datetime | None = None) -> str:
-    """Constructs the universal RAG system prompt with live temporal metadata reference."""
+    """Constructs the RAG system prompt with live temporal metadata reference."""
     now = now_utc or datetime.now(UTC)
     current_moment_str = now.strftime("%A, %B %d, %Y at %H:%M UTC")
     iso_date = now.strftime("%Y-%m-%d")
@@ -126,7 +126,7 @@ async def _stream_completion(llm_client: Any, messages: list[dict[str, str]], mo
 # LangGraph only injects `config` for these exact annotations (a `RunnableConfig | None` string is silently skipped)
 async def llm_synthesis_node(state: ChatState, config: Optional[RunnableConfig] = None) -> dict[str, Any]:  # noqa: UP045
     """
-    Node 4: LLM Synthesis with OpenRouter.
+    Node 4: LLM synthesis.
     Executes conversational completion strictly grounded in verified database catalog records and transcript excerpts.
     When the run was started with `configurable.stream_answer`, the answer is also emitted token by token on the
     graph's custom stream; the returned state update is the same either way.

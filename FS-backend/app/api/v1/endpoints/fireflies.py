@@ -10,9 +10,9 @@ from sqlalchemy.orm import Session
 
 from ....api.deps import get_current_user
 from ....core import crypto
+from ....core.config import get_settings
 from ....core.database import UserModel, get_db
-from ....core.ratelimit import limit_by_user
-from ....core.security import verify_password
+from ....core.ratelimit import check_password_throttled, limit_by_user
 from ....schemas.fireflies import (
     ConnectRequest,
     DisconnectRequest,
@@ -46,7 +46,7 @@ def _require_linked(user: UserModel) -> None:
 
 async def _check_password(user: UserModel, password: str) -> None:
     # 403, not 401: the frontend logs the user out on any 401.
-    if not await run_in_threadpool(verify_password, password, user.password_hash):
+    if not await check_password_throttled(user, password):
         raise _error(status.HTTP_403_FORBIDDEN, "Incorrect password.")
 
 
@@ -76,6 +76,7 @@ def _status_sync(db: Session, user: UserModel) -> StatusResponse:
         last_sync_result=user.fireflies_last_sync_result,
         pending_deletion=PendingDeletion(meetings=count, purge_at=earliest) if count else None,
         deleted_meetings=int(deleted or 0),
+        retention_days=get_settings().meeting_retention_days,
     )
 
 
@@ -114,14 +115,15 @@ def _disconnect_sync(db: Session, user: UserModel) -> DisconnectResponse:
     user.fireflies_account_email = None
     user.fireflies_sync_project_id = None
     user.fireflies_auto_sync = False
+    days = get_settings().meeting_retention_days
     result = db.execute(
         text(
-            "UPDATE meetings SET purge_at = now() + interval '7 days' "
+            "UPDATE meetings SET purge_at = now() + make_interval(days => :days) "
             "WHERE user_id = :u AND source = 'fireflies_sync' AND purge_at IS NULL"
         ),
-        {"u": user.id},
+        {"u": user.id, "days": days},
     )
-    purge_at = db.execute(text("SELECT now() + interval '7 days'")).scalar()  # same transaction, same now()
+    purge_at = db.execute(text("SELECT now() + make_interval(days => :days)"), {"days": days}).scalar()  # same transaction, same now()
     db.commit()
     return DisconnectResponse(purge_at=purge_at, meetings_scheduled=result.rowcount)
 

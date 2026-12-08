@@ -4,16 +4,14 @@ import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-
+from urllib.parse import urlsplit
 import httpx
 
 from ..core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
-# Project root (/Meeting-Transcription); relative raw_transcripts_dir resolves from here
 ROOT_DIR = Path(__file__).resolve().parents[3]
-
 
 TRANSCRIPT_QUERY = """
 query GetTranscript($transcriptId: String!) {
@@ -78,6 +76,13 @@ mutation UploadAudio($input: AudioUploadInput!) {
 }
 """
 
+def redact_url(url: str) -> str:
+    """The URL without credentials, query string or fragment (they can hold access tokens), for logging."""
+    try:
+        parts = urlsplit(url)
+        return f"{parts.scheme}://{parts.netloc.rsplit('@', 1)[-1]}{parts.path}"
+    except ValueError:
+        return "<unreadable URL>"
 
 class FirefliesAPIError(Exception):
     """Exception raised when Fireflies API call or GraphQL operation fails."""
@@ -102,7 +107,6 @@ class FirefliesAPIError(Exception):
     def __str__(self) -> str:
         code_str = f" [HTTP {self.status_code}]" if self.status_code else ""
         return f"FirefliesAPIError{code_str}: {self.message}"
-
 
 def classify_fireflies_error(exc: FirefliesAPIError) -> str:
     """Map a Fireflies error to one class: not_found, no_access, key_rejected, account_problem,
@@ -135,7 +139,6 @@ def classify_fireflies_error(exc: FirefliesAPIError) -> str:
         return "client_bug"
     return "temporary"
 
-
 def _parse_error_response(
     response: httpx.Response, body: Any
 ) -> tuple[str, int, str | None, bool, datetime | None, Any] | None:
@@ -163,6 +166,9 @@ def _parse_error_response(
     message = "; ".join(e.get("message", "Unknown error") if isinstance(e, dict) else str(e) for e in errors)
     return message, status, code, bool(first.get("friendly")), retry_after, errors
 
+def safe_filename(value: str) -> str:
+    """An id reduced to characters that cannot leave its folder when used as a file or folder name."""
+    return "".join(c if c.isalnum() or c in ("-", "_", ".") else "_" for c in str(value))
 
 def save_transcript_to_file(transcript_data: dict[str, Any], meeting_id: str, user_id: str) -> Path | None:
     """
@@ -171,15 +177,12 @@ def save_transcript_to_file(transcript_data: dict[str, Any], meeting_id: str, us
     if not transcript_data:
         return None
     try:
-        def _safe(value: str) -> str:
-            return "".join(c if c.isalnum() or c in ("-", "_", ".") else "_" for c in str(value))
-
         base = Path(get_settings().raw_transcripts_dir)
         if not base.is_absolute():
             base = ROOT_DIR / base
-        target_dir = base / _safe(user_id)
+        target_dir = base / safe_filename(user_id)
         target_dir.mkdir(parents=True, exist_ok=True)
-        file_path = target_dir / f"{_safe(meeting_id)}.json"
+        file_path = target_dir / f"{safe_filename(meeting_id)}.json"
         with open(file_path, "w", encoding="utf-8") as f:
             json.dump(transcript_data, f, indent=2, ensure_ascii=False)
         logger.info(f"Saved raw Fireflies transcript JSON to {file_path}")
@@ -187,7 +190,6 @@ def save_transcript_to_file(transcript_data: dict[str, Any], meeting_id: str, us
     except Exception as exc:
         logger.error(f"Failed to save transcript JSON for '{meeting_id}': {exc}", exc_info=True)
         return None
-
 
 def _normalize_transcript(transcript_data: dict[str, Any], transcript_id: str | None = None) -> dict[str, Any]:
     """Shape a raw Fireflies transcript the same way for single fetches and listings."""
@@ -215,7 +217,6 @@ def _normalize_transcript(transcript_data: dict[str, Any], transcript_id: str | 
         "sentences": sentences,
         "raw_payload": transcript_data,
     }
-
 
 class FirefliesClient:
     """Asynchronous Fireflies.ai GraphQL client."""
@@ -374,7 +375,7 @@ class FirefliesClient:
 
     async def upload_audio_from_url(self, audio_url: str, title: str | None = None) -> dict[str, Any]:
         """Submit a public media URL to Fireflies for async transcription."""
-        logger.info(f"Submitting audio URL to Fireflies uploadAudio mutation: '{audio_url}'...")
+        logger.info(f"Submitting audio URL to Fireflies uploadAudio mutation: '{redact_url(audio_url)}'...")
         input_vars = {
             "input": {
                 "url": audio_url,
@@ -386,9 +387,7 @@ class FirefliesClient:
         logger.info(f"Audio upload mutation result: {upload_res}")
         return upload_res
 
-
 fireflies_client = FirefliesClient()
-
 
 def get_fireflies_client() -> FirefliesClient:
     return fireflies_client

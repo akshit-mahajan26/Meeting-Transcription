@@ -1,27 +1,22 @@
+"""Chat completions from Google Gemini, through its OpenAI-compatible endpoint."""
+
 import asyncio
 import logging
-import os
 from collections.abc import AsyncIterator
 
 from openai import AsyncOpenAI
 
-from .llm_fallback import heuristic_fallback
-
-try:
-    from ..core.config import settings
-except (ImportError, ValueError):
-    try:
-        from core.config import settings
-    except (ImportError, ValueError):
-        from engine.core.config import settings
-
-try:
-    from dotenv import load_dotenv
-    load_dotenv(override=True)
-except ImportError:
-    pass
+from ..core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# Reasoning models such as Gemini 2.5 Flash spend part of max_tokens on internal thinking, so never ask for less
+MIN_MAX_TOKENS = 8192
+
+
+class LLMUnavailableError(RuntimeError):
+    """No answer was produced (not configured, or the call failed)."""
+
 
 _semaphores: dict[str, asyncio.Semaphore] = {}
 
@@ -38,80 +33,20 @@ def _limit(purpose: str) -> asyncio.Semaphore:
 
 
 class LLMClient:
-    """
-    Centralized Asynchronous LLM Client Utility.
-    Serves as the universal LLM provider interface supporting Google Gemini (via official OpenAI-compatible endpoint and google-genai SDK).
-    """
+    """Async Gemini client. Every failure raises LLMUnavailableError: an answer is never made up."""
 
-    def __init__(
-        self,
-        api_key: str | None = None,
-        base_url: str | None = None,
-        default_model: str | None = None,
-    ):
+    def __init__(self) -> None:
+        self.base_url = settings.GEMINI_BASE_URL
+        self.default_model = settings.LLM_MODEL_NAME
         self._client: AsyncOpenAI | None = None
-        self._genai_client = None
-        self.reload_config(api_key, base_url, default_model)
-
-    def reload_config(
-        self,
-        api_key: str | None = None,
-        base_url: str | None = None,
-        default_model: str | None = None,
-    ):
-        """Dynamically re-evaluates environment variables and .env configuration."""
-        try:
-            from dotenv import load_dotenv
-            load_dotenv(override=True)
-            from pathlib import Path
-            engine_root = Path(__file__).resolve().parent.parent
-            load_dotenv(engine_root / ".env", override=True)
-        except Exception:
-            pass
-
-        # Resolve Gemini API configuration directly
-        self.gemini_api_key = (
-            api_key
-            or os.getenv("GEMINI_API_KEY")
-            or getattr(settings, "GEMINI_API_KEY", None)
-            or os.getenv("GOOGLE_API_KEY")
-        )
-        self.api_key = self.gemini_api_key
-        self.base_url = (
-            base_url
-            or getattr(settings, "GEMINI_BASE_URL", None)
-            or os.getenv("GEMINI_BASE_URL")
-            or "https://generativelanguage.googleapis.com/v1beta/openai/"
-        )
-        self.default_model = (
-            default_model
-            or os.getenv("LLM_MODEL_NAME")
-            or getattr(settings, "LLM_MODEL_NAME", "gemini-2.5-flash")
-        )
-
-        if self.gemini_api_key and not self.gemini_api_key.startswith("mock"):
-            try:
-                from google import genai
-                self._genai_client = genai.Client(api_key=self.gemini_api_key)
-            except Exception as e:
-                logger.debug(f"google-genai client init note: {e}")
-
-        if self.api_key and not self.api_key.startswith("mock"):
-            try:
-                self._client = AsyncOpenAI(
-                    base_url=self.base_url,
-                    api_key=self.api_key,
-                    max_retries=settings.llm_max_retries,
-                    timeout=settings.llm_timeout_seconds,
-                )
-                logger.info(f"[LLMClient] Initialized Gemini client (Endpoint: {self.base_url}, Default Model: {self.default_model})")
-            except Exception as e:
-                logger.warning(f"Could not initialize AsyncOpenAI with Gemini: {e}")
-                self._client = None
-
-    @property
-    def client(self) -> AsyncOpenAI | None:
-        return self._client
+        key = settings.GEMINI_API_KEY
+        if key and not key.startswith("mock"):
+            self._client = AsyncOpenAI(
+                base_url=self.base_url,
+                api_key=key,
+                max_retries=settings.llm_max_retries,
+                timeout=settings.llm_timeout_seconds,
+            )
 
     async def generate_chat_completion(
         self,
@@ -142,165 +77,58 @@ class LLMClient:
             finally:
                 await inner.aclose()
 
+    async def _create(self, messages, model, max_tokens, temperature, **extra):
+        if self._client is None:
+            raise LLMUnavailableError("GEMINI_API_KEY is not configured.")
+        target = self._normalize_model(model)
+        budget = max(max_tokens or MIN_MAX_TOKENS, MIN_MAX_TOKENS)
+        logger.info(f"[LLMClient] Sending request to {target} via {self.base_url} (max_tokens={budget})")
+        return await self._client.chat.completions.create(
+            model=target, messages=messages, max_tokens=budget, temperature=temperature, **extra
+        )
+
     async def _generate_chat_completion(
-        self,
-        messages: list[dict[str, str]],
-        model: str | None = None,
-        max_tokens: int = 800,
-        temperature: float = 0.2,
+        self, messages: list[dict[str, str]], model: str | None, max_tokens: int, temperature: float
     ) -> str:
-        """
-        Sends asynchronous chat completion to Google Gemini.
-        Provides robust conversational fallback responses if offline or API key is not configured.
-        """
-        target_model = self._normalize_model(model)
+        try:
+            response = await self._create(messages, model, max_tokens, temperature)
+        except LLMUnavailableError:
+            raise
+        except Exception as exc:
+            raise LLMUnavailableError(f"Gemini call failed: {exc}") from exc
+        if not response.choices:
+            raise LLMUnavailableError("Gemini returned no answer.")
+        return (response.choices[0].message.content or "").strip()
 
-        # Ensure sufficient token budget for reasoning models like Gemini 2.5 Flash whose internal thinking tokens consume max_tokens
-        effective_max_tokens = max(max_tokens or 8192, 8192)
-
-        # 1. Try OpenAI-compatible endpoint (Google Gemini OpenAI endpoint)
-        if self._client is not None:
-            try:
-                logger.info(f"[LLMClient] Sending request to {target_model} via {self.base_url} (max_tokens={effective_max_tokens})")
-                response = await self._client.chat.completions.create(
-                    model=target_model,
-                    messages=messages,
-                    max_tokens=effective_max_tokens,
-                    temperature=temperature,
-                )
-                if response.choices and len(response.choices) > 0:
-                    content = response.choices[0].message.content or ""
-                    return content.strip()
-            except Exception as e:
-                logger.warning(f"[LLMClient] Gemini API call failed: {e}. Trying secondary path.")
-
-        # 2. Try Google GenAI SDK if available
-        if self._genai_client is not None:
-            try:
-                logger.info(f"[LLMClient] Sending request to {target_model} via Google GenAI SDK")
-                # Format system message + user messages for Google GenAI
-                sys_parts = [m["content"] for m in messages if m.get("role") == "system"]
-                sys_instruction = "\n".join(sys_parts) if sys_parts else None
-                # Keep conversation roles (the GenAI SDK calls the assistant "model")
-                user_content = [
-                    {"role": "model" if m.get("role") == "assistant" else "user", "parts": [{"text": m["content"]}]}
-                    for m in messages
-                    if m.get("role") != "system"
-                ]
-
-                config = {}
-                if sys_instruction:
-                    config["system_instruction"] = sys_instruction
-                if temperature is not None:
-                    config["temperature"] = temperature
-                if max_tokens:
-                    config["max_output_tokens"] = max_tokens
-
-                # Use async client if loop is active
-                res = await self._genai_client.aio.models.generate_content(
-                    model=target_model,
-                    contents=user_content,
-                    config=config if config else None,
-                )
-                if res and res.text:
-                    return res.text.strip()
-            except Exception as e:
-                logger.warning(f"[LLMClient] Google GenAI SDK call failed: {e}. Executing conversational synthesis fallback.")
-
-        # Deterministic Conversational Fallback
-        return heuristic_fallback(messages)
+    async def _stream_chat_completion(
+        self, messages: list[dict[str, str]], model: str | None, max_tokens: int, temperature: float
+    ) -> AsyncIterator[str]:
+        """The completion as text deltas. A failure after some text was sent raises the provider's own error."""
+        started = False
+        try:
+            stream = await self._create(messages, model, max_tokens, temperature, stream=True)
+            async for chunk in stream:
+                delta = chunk.choices[0].delta.content if chunk.choices else None
+                if delta:
+                    started = True
+                    yield delta
+        except LLMUnavailableError:
+            raise
+        except Exception as exc:
+            if started:
+                raise
+            raise LLMUnavailableError(f"Gemini streaming call failed: {exc}") from exc
+        if not started:
+            raise LLMUnavailableError("Gemini returned no answer.")
 
     def _normalize_model(self, model: str | None) -> str:
         """The model name the Gemini endpoint accepts (provider prefixes stripped)."""
-        target_model = model or self.default_model
-        if target_model.startswith("google/"):
-            target_model = target_model[len("google/"):]
-        elif target_model.startswith("gemini/"):
-            target_model = target_model[len("gemini/"):]
-        return target_model
-
-    async def _stream_chat_completion(
-        self,
-        messages: list[dict[str, str]],
-        model: str | None = None,
-        max_tokens: int = 800,
-        temperature: float = 0.2,
-    ) -> AsyncIterator[str]:
-        """
-        Streams the completion as text deltas. Provider order matches generate_chat_completion: the OpenAI-compatible
-        endpoint, then the Google GenAI SDK, then the offline fallback (one chunk). A provider that fails before it
-        produced any text is skipped; one that fails after producing text raises, because switching provider mid-answer
-        would splice two different answers together (the caller decides how to recover).
-        """
-        target_model = self._normalize_model(model)
-        effective_max_tokens = max(max_tokens or 8192, 8192)
-        started = False
-
-        if self._client is not None:
-            try:
-                logger.info(f"[LLMClient] Streaming request to {target_model} via {self.base_url} (max_tokens={effective_max_tokens})")
-                stream = await self._client.chat.completions.create(
-                    model=target_model,
-                    messages=messages,
-                    max_tokens=effective_max_tokens,
-                    temperature=temperature,
-                    stream=True,
-                )
-                async for chunk in stream:
-                    delta = chunk.choices[0].delta.content if chunk.choices else None
-                    if delta:
-                        started = True
-                        yield delta
-                if started:
-                    return
-            except Exception as e:
-                if started:
-                    raise
-                logger.warning(f"[LLMClient] Gemini streaming call failed: {e}. Trying secondary path.")
-
-        if self._genai_client is not None:
-            try:
-                logger.info(f"[LLMClient] Streaming request to {target_model} via Google GenAI SDK")
-                config = {"temperature": temperature} if temperature is not None else {}
-                sys_parts = [m["content"] for m in messages if m.get("role") == "system"]
-                if sys_parts:
-                    config["system_instruction"] = "\n".join(sys_parts)
-                if max_tokens:
-                    config["max_output_tokens"] = max_tokens
-                contents = [
-                    {"role": "model" if m.get("role") == "assistant" else "user", "parts": [{"text": m["content"]}]}
-                    for m in messages
-                    if m.get("role") != "system"
-                ]
-                stream = await self._genai_client.aio.models.generate_content_stream(
-                    model=target_model, contents=contents, config=config or None
-                )
-                async for chunk in stream:
-                    if chunk.text:
-                        started = True
-                        yield chunk.text
-                if started:
-                    return
-            except Exception as e:
-                if started:
-                    raise
-                logger.warning(f"[LLMClient] Google GenAI streaming call failed: {e}. Executing conversational synthesis fallback.")
-
-        yield heuristic_fallback(messages)
+        return (model or self.default_model).removeprefix("google/").removeprefix("gemini/")
 
 
-# Singleton client instance
 llm_client_instance = LLMClient()
 
 
 def get_llm_client() -> LLMClient:
-    """Dependency injector for LLMClient."""
-    global llm_client_instance
-    if llm_client_instance is None:
-        llm_client_instance = LLMClient()
-    else:
-        # Re-initialize if a Gemini key became available after startup
-        active_gemini_key = os.getenv("GEMINI_API_KEY") or getattr(settings, "GEMINI_API_KEY", None)
-        if active_gemini_key and llm_client_instance._client is None:
-            llm_client_instance.reload_config()
+    """The process-wide client."""
     return llm_client_instance

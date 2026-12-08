@@ -1,6 +1,8 @@
 import os
+from pathlib import Path
 from typing import Any
 
+from dotenv import load_dotenv
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -30,6 +32,11 @@ def _populate_env_from_streamlit_secrets() -> None:
 
 
 _populate_env_from_streamlit_secrets()
+
+# The .env file wins over Streamlit secrets and over variables already set in the shell or on the server. The
+# frontend's own file is loaded last. Without a file (Docker, Streamlit Cloud), the process environment is used.
+for _env_file in (".env", "frontend/.env", "FS-frontend/.env", Path(__file__).resolve().parent / ".env"):
+    load_dotenv(_env_file, override=True)
 
 
 class FrontendConfig(BaseSettings):

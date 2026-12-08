@@ -15,6 +15,7 @@ import time
 from collections.abc import Awaitable, Callable
 
 from fastapi import Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from limits import RateLimitItem, parse_many
 from limits.aio.storage import MemoryStorage
 from limits.aio.strategies import MovingWindowRateLimiter
@@ -22,6 +23,7 @@ from limits.aio.strategies import MovingWindowRateLimiter
 from ..api.deps import get_current_user
 from .config import get_settings
 from .database import UserModel
+from .security import verify_password
 
 logger = logging.getLogger(__name__)
 
@@ -125,3 +127,17 @@ async def clear_login_failures(email: str) -> None:
 def login_throttled_error(retry_after: int) -> HTTPException:
     minutes = max(1, math.ceil(retry_after / 60))
     return _too_many(retry_after, f"Too many failed attempts. Try again in {minutes} minutes.")
+
+
+async def check_password_throttled(user: UserModel, password: str) -> bool:
+    """Password re-confirmation by a signed-in user. Wrong attempts are limited like failed logins, counted per
+    account (the "pw:" identity cannot collide with an email); raises 429 once they are used up."""
+    identity = f"pw:{user.id}"
+    retry_after = await login_throttled(identity)
+    if retry_after is not None:
+        raise login_throttled_error(retry_after)
+    if not await run_in_threadpool(verify_password, password, user.password_hash):
+        await record_login_failure(identity)
+        return False
+    await clear_login_failures(identity)
+    return True

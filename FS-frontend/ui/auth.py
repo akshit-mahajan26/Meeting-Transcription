@@ -13,7 +13,7 @@ USER_KEY = "auth_user"
 EXPIRES_AT_KEY = "expires_at"
 REFRESH_AFTER_KEY = "refresh_after"
 LOGGED_OUT_KEY = "logged_out"
-MIN_PASSWORD_LENGTH = 6
+MIN_PASSWORD_LENGTH = 8
 
 
 def is_logged_in() -> bool:

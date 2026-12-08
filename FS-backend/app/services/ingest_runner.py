@@ -17,12 +17,11 @@ logger = logging.getLogger(__name__)
 
 POLL_SECONDS = 30
 SHUTDOWN_GRACE_SECONDS = 60
-INGEST_TIMEOUT_SECONDS = 1200
 
 CLAIM_SQL = text(
     "UPDATE meetings SET ingest_claimed_at = now() WHERE id IN ("
     "SELECT id FROM meetings WHERE ingest_requested_at IS NOT NULL "
-    "AND (ingest_claimed_at IS NULL OR ingest_claimed_at < now() - interval '30 minutes') "
+    "AND (ingest_claimed_at IS NULL OR ingest_claimed_at < now() - make_interval(secs => :stale)) "
     "ORDER BY ingest_requested_at FOR UPDATE SKIP LOCKED LIMIT :free) "
     "RETURNING id, user_id, project_id, title, source"
 )
@@ -33,7 +32,7 @@ def claim_rows(free: int) -> list[dict[str, Any]]:
     """Atomically claims up to `free` queued meetings."""
     db = SessionLocal()
     try:
-        rows = db.execute(CLAIM_SQL, {"free": free}).mappings().all()
+        rows = db.execute(CLAIM_SQL, {"free": free, "stale": get_settings().ingest_claim_stale_seconds}).mappings().all()
         db.commit()
         return [dict(r) for r in rows]
     except Exception:
@@ -79,16 +78,16 @@ class IngestRunner:
         if self._wake is not None:
             self._wake.set()
 
-    def submit_media(self, media_url: str, title: str | None) -> None:
+    def submit_media(self, user_id: str, media_url: str, title: str | None) -> None:
         """Best-effort (not durable) raw media upload, bounded by the concurrency limit."""
         if self._media_slots is None or self._stopping:
             logger.warning("[Ingest Runner] Not running; raw media upload dropped.")
             return
-        self._track(asyncio.create_task(self._media(media_url, title)))
+        self._track(asyncio.create_task(self._media(user_id, media_url, title)))
 
-    async def _media(self, media_url: str, title: str | None) -> None:
+    async def _media(self, user_id: str, media_url: str, title: str | None) -> None:
         async with self._media_slots:
-            await run_raw_media_upload(media_url, title)
+            await run_raw_media_upload(user_id, media_url, title)
 
     def _track(self, task: asyncio.Task) -> None:
         self._tasks.add(task)
@@ -120,15 +119,16 @@ class IngestRunner:
 
     async def _process(self, row: dict[str, Any]) -> None:
         meeting_id = row["id"]
+        timeout = get_settings().ingest_timeout_seconds
         try:
             await asyncio.wait_for(
                 run_fireflies_ingest(
                     row["user_id"], meeting_id, row.get("project_id"), row.get("title"), row.get("source") or "link"
                 ),
-                timeout=INGEST_TIMEOUT_SECONDS,
+                timeout=timeout,
             )
         except TimeoutError:
-            logger.error(f"[Ingest Runner] Ingest of '{meeting_id}' timed out after {INGEST_TIMEOUT_SECONDS}s.")
+            logger.error(f"[Ingest Runner] Ingest of '{meeting_id}' timed out after {timeout}s.")
             try:
                 await asyncio.to_thread(
                     record_failure, row["user_id"], meeting_id, row.get("project_id"), row.get("title"),
@@ -137,7 +137,7 @@ class IngestRunner:
             except Exception:
                 logger.exception(f"[Ingest Runner] Could not record timeout for '{meeting_id}'.")
         except asyncio.CancelledError:
-            raise  # shutdown: keep the claim; it becomes reclaimable after 30 minutes
+            raise  # shutdown: keep the claim; it becomes reclaimable once the claim is stale
         except Exception:
             logger.exception(f"[Ingest Runner] Ingest of '{meeting_id}' raised unexpectedly.")
         try:

@@ -16,7 +16,7 @@ from ....core.ratelimit import (
     record_login_failure,
 )
 from ....core.security import REFRESH_AFTER_SECONDS, hash_password, issue_access_token, verify_password
-from ....schemas.auth import Credentials, SessionResponse, TokenResponse, UserResponse
+from ....schemas.auth import Credentials, SessionResponse, SignupCredentials, TokenResponse, UserResponse
 
 router = APIRouter()
 
@@ -38,7 +38,7 @@ def _token_for(user: UserModel, auth_time: int | None = None) -> TokenResponse:
     summary="Create an account",
 )
 def signup(
-    payload: Credentials, db: Session = Depends(get_db), _limit: None = Depends(limit_by_ip("rate_limit_signup_ip"))
+    payload: SignupCredentials, db: Session = Depends(get_db), _limit: None = Depends(limit_by_ip("rate_limit_signup_ip"))
 ) -> TokenResponse:
     if not get_settings().allow_signup:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sign-up is disabled on this server.")

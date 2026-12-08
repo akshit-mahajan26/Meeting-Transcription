@@ -141,10 +141,10 @@ def _render_not_linked(projects: list[str]) -> None:
 
 
 @st.dialog("Disconnect Fireflies")
-def _disconnect_dialog(meetings: int, purge_date: str) -> None:
+def _disconnect_dialog(meetings: int, purge_date: str, days: int) -> None:
     st.write(
         "Disconnecting removes your Fireflies API key from this platform now. "
-        f"The {meetings} meetings synced from Fireflies will be permanently deleted on {purge_date} (7 days from now). "
+        f"The {meetings} meetings synced from Fireflies will be permanently deleted on {purge_date} ({days} days from now). "
         "Meetings you added by link are not affected. Reconnecting the same Fireflies account before then keeps them. "
         "Your key still works at Fireflies: to revoke it, regenerate it in Fireflies (Integrations → Fireflies API)."
     )
@@ -182,9 +182,10 @@ def _settings_menu(status: dict[str, Any], projects: list[str]) -> None:
     st.divider()
     pending = status.get("pending_deletion") or {}
     count = pending.get("meetings", 0)
-    purge = fmt_date(pending.get("purge_at")) or (datetime.now(UTC) + timedelta(days=7)).strftime("%Y-%m-%d")
+    days = status.get("retention_days", 7)
+    purge = fmt_date(pending.get("purge_at")) or (datetime.now(UTC) + timedelta(days=days)).strftime("%Y-%m-%d")
     if st.button("Disconnect", icon=":material/link_off:", key="danger_ff_disconnect", width="stretch"):
-        _disconnect_dialog(count, purge)
+        _disconnect_dialog(count, purge, days)
 
 
 def _render_linked(status: dict[str, Any], projects: list[str]) -> None:

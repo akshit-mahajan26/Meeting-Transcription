@@ -1,10 +1,15 @@
 from functools import lru_cache
 from pathlib import Path
 
+from dotenv import load_dotenv
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
+# The .env file wins over variables already set in the shell or on the server. The backend's own file is loaded last,
+# so it also wins over a .env in the current folder. Without a file (Docker), the process environment is used.
+load_dotenv(".env", override=True)
+load_dotenv(BACKEND_DIR / ".env", override=True)
 
 
 class Settings(BaseSettings):
@@ -109,6 +114,25 @@ class Settings(BaseSettings):
     ingest_max_concurrency: int = Field(
         default=3, ge=1, validation_alias=AliasChoices("INGEST_MAX_CONCURRENCY", "ingest_max_concurrency")
     )
+
+    # Time limits and retention
+    ingest_timeout_seconds: int = Field(
+        default=1200, ge=60, validation_alias=AliasChoices("INGEST_TIMEOUT_SECONDS", "ingest_timeout_seconds")
+    )
+    meeting_retention_days: int = Field(
+        default=7, ge=1, validation_alias=AliasChoices("MEETING_RETENTION_DAYS", "meeting_retention_days")
+    )
+    failed_retry_window_days: int = Field(
+        default=7, ge=1, validation_alias=AliasChoices("FAILED_RETRY_WINDOW_DAYS", "failed_retry_window_days")
+    )
+    failed_retry_interval_minutes: int = Field(
+        default=60, ge=5, validation_alias=AliasChoices("FAILED_RETRY_INTERVAL_MINUTES", "failed_retry_interval_minutes")
+    )
+
+    @property
+    def ingest_claim_stale_seconds(self) -> int:
+        """A claim older than this is abandoned. Always longer than the timeout, so a running job is never re-claimed."""
+        return self.ingest_timeout_seconds + 600
 
     # Fireflies account linking (plan sections 6, 9, 15)
     fireflies_key_encryption_key: str | None = Field(
