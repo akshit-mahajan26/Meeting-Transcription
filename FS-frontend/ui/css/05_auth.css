@@ -5,6 +5,9 @@
 /* No navbar before login: the header (brand, page links, menu) appears only once signed in */
 .stApp:has(.st-key-auth_wrap) header[data-testid="stHeader"] { display: none !important; }
 .stApp:has(.st-key-auth_wrap) [data-testid="stMainBlockContainer"] { padding-top: 1.5rem !important; }
+/* Streamlit can keep the Assistant page's sidebar, and an open account menu, on screen after Log out */
+.stApp:has(.st-key-auth_wrap) section[data-testid="stSidebar"],
+body:has(.st-key-auth_wrap) [data-testid="stPopoverBody"] { display: none !important; }
 
 /* Fill the viewport and centre the two halves vertically */
 .st-key-auth_wrap {
