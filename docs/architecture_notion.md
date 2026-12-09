@@ -137,7 +137,7 @@ flowchart LR
 | --- | --- | --- |
 | Owner | `users` | Email, bcrypt password hash, encrypted Fireflies key and sync settings; every downstream table includes a `user_id` referencing this table |
 | 1 | `projects` | Project grouping, scoped per account |
-| 2 | `meetings` | Meeting title, date, summary, content hash, source (link or sync), status, failure cause and queue fields |
+| 2 | `meetings` | Meeting title, date, summary, content hash, source (link, sync or kept), status, failure cause and queue fields |
 | 3 | `meeting_topics` | Topic headings of 5–6 words |
 | 4 | `speaker_turns` | Speaker, text, timestamps, signal flags, 1536-dimensional embeddings, and a full-text column |
 
@@ -204,9 +204,9 @@ flowchart TD
 **Fireflies account sync :**
 - **Linking:** connecting checks the key with Fireflies, stores it encrypted, and starts a first sync at once.
 - **Full and incremental syncs:** the first sync, and one at least every 7 days, lists every meeting; the others list only meetings since the last sync, with 24 hours of overlap.
-- **Meetings removed from Fireflies:** a full sync schedules them for deletion after the retention period (`MEETING_RETENTION_DAYS`, default 7).
+- **Meetings removed from Fireflies:** a full sync schedules them for deletion after the retention period (`MEETING_RETENTION_DAYS`, default 7). A deletion date is only honoured once the account is disconnected, or has completed a full sync since it was connected, so a reconnect that has not finished syncing never deletes meetings still in Fireflies.
 - **Meetings owned by another account:** skipped and listed by title.
-- **Disconnecting:** removes the key at once and schedules synced meetings for deletion after the same retention period; reconnecting the same account within that window keeps them.
+- **Disconnecting:** removes the key at once and schedules synced meetings for deletion after the same retention period; reconnecting the same account within that window keeps them. Before or after disconnecting, a synced meeting can be kept: the **Keep this meeting** button (Meetings page, Manage menu), the **Keep these meetings** button on the deletion warning, or **Keep my synced meetings** in the disconnect dialog. Kept meetings carry their own **Kept** tag, are no longer synced, and are never deleted by a disconnect or purge. Link meetings are permanent as before.
 
 **Scheduled jobs :** a scheduler inside the backend wakes every 60 seconds; with several backend replicas, only one (elected with a database lock) runs the jobs:
 
