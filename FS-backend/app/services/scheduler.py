@@ -38,8 +38,12 @@ RETRIES_SQL = text(
     "AND ingest_requested_at IS NULL ORDER BY updated_at LIMIT 20 FOR UPDATE SKIP LOCKED)"
 )
 
+# A deletion date is honoured only when the owner is unlinked, or linked with a completed full sync since connecting.
+# Otherwise a reconnect whose full sync has not finished (or stopped early) would delete meetings still in Fireflies.
 PURGE_SQL = text(
-    f"DELETE FROM meetings WHERE id IN (SELECT id FROM meetings WHERE purge_at <= now() LIMIT {PURGE_BATCH})"
+    "DELETE FROM meetings WHERE id IN (SELECT m.id FROM meetings m JOIN users u ON u.id = m.user_id "
+    "WHERE m.purge_at <= now() AND (u.fireflies_api_key_encrypted IS NULL OR u.fireflies_last_full_sync_at IS NOT NULL) "
+    f"LIMIT {PURGE_BATCH})"
 )
 
 

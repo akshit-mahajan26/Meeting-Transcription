@@ -59,7 +59,12 @@ def _status_sync(db: Session, user: UserModel) -> StatusResponse:
         {"u": user.id},
     ).scalar()
     count, earliest = db.execute(
-        text("SELECT count(*), min(purge_at) FROM meetings WHERE user_id = :u AND purge_at IS NOT NULL"),
+        # Same rule as the purge job (scheduler.PURGE_SQL): no date is shown that the purge would not honour.
+        text(
+            "SELECT count(*), min(m.purge_at) FROM meetings m JOIN users u ON u.id = m.user_id "
+            "WHERE m.user_id = :u AND m.purge_at IS NOT NULL "
+            "AND (u.fireflies_api_key_encrypted IS NULL OR u.fireflies_last_full_sync_at IS NOT NULL)"
+        ),
         {"u": user.id},
     ).one()
     deleted = db.execute(
