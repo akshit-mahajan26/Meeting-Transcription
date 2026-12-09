@@ -15,9 +15,6 @@
 
 https://talkstack-io.streamlit.app/
 
-User ID : test@test.com
-Password : 123456
-
 ## 1. What is the Meeting Transcript Platform
 
 The platform turns recorded meetings into a searchable knowledge base that anyone on the team can question in plain English. A user links their Fireflies account once (or pastes a single transcript link); the system fetches, structures and stores every meeting. The user then asks questions in a chat and receives a short answer with citations pointing to the exact speaker and moment in the meeting.
@@ -48,7 +45,7 @@ There is a single role: a signed-in team member. Each account brings in its own 
 **Input - two ways :**
 
 - **Link a Fireflies account:** the user pastes their Fireflies API key and confirms with their platform password. Every meeting the key can see is brought in on **Sync now** or automatically every 10 minutes (**Auto-sync**).
-- **Paste a link:** a Fireflies dashboard link on the Ingest page, optionally with a project name and title.
+- **Paste a link** (needs a linked Fireflies account): a Fireflies dashboard link on the Ingest page, optionally with a project name and title.
 
 Either way the system reads these fields from Fireflies:
 
@@ -100,7 +97,9 @@ L2 --> G
 G --> H([Answer + citations])
 ```
 
-At ingestion, an unsupported link returns 400, a meeting ID owned by another account returns 409, the engine call is retried 3 times with backoff, and the database write is one transaction so a failure leaves no half-loaded meeting. If ingestion still fails, the meeting is saved as **Failed** with one of 16 precise causes: temporary ones (Fireflies or engine unreachable, rate limit, embeddings failed) are retried automatically every hour for 7 days; permanent ones (no transcript, not found, key rejected) are shown as **Needs attention**. The Meetings page's **Failed** view lists each one with its reason and offers **Retry** and **Delete**.
+If the AI model fails while an answer is being written, the user sees an error; no substitute answer is made up.
+
+At ingestion, an unsupported link returns 400, pasting a link without a linked Fireflies account returns 409, a meeting ID owned by another account returns 409, the engine call is retried 3 times with backoff, and the database write is one transaction so a failure leaves no half-loaded meeting. If ingestion still fails, the meeting is saved as **Failed** with one of 16 precise causes: temporary ones (Fireflies or engine unreachable, rate limit, embeddings failed) are retried automatically (by default every hour for 7 days); permanent ones (no transcript, not found, key rejected) are shown as **Needs attention**. The Meetings page's **Failed** view lists each one with its reason and offers **Retry** and **Delete**.
 
 ### 3.4 What Has Been Achieved
 
@@ -150,7 +149,7 @@ flowchart LR
     Q["Queued"] --> P["Processing"]
     P --> OK["Processed<br/>searchable"]
     P --> F["Failed"]
-    F -- "temporary cause" --> R["Retrying<br/>hourly, 7 days"]
+    F -- "temporary cause" --> R["Retrying<br/>default: hourly, 7 days"]
     R --> Q
     F -- "permanent cause, or retries used up" --> N["Needs attention"]
     N -- "user presses Retry" --> Q
@@ -166,14 +165,14 @@ A deleted link meeting is removed completely. A deleted synced meeting leaves a 
 ```mermaid
 %%{init: {"flowchart": {"htmlLabels": false, "padding": 16}}}%%
 flowchart TD
-    A["User pastes a link<br/>POST /meetings/ingest-link"] --> V{"Link valid and<br/>meeting not owned by<br/>another account?"}
+    A["User pastes a link<br/>POST /meetings/ingest-link"] --> V{"Link valid, Fireflies<br/>linked and meeting not<br/>owned by another account?"}
     V -- "No" --> X1["400 / 409"]
     V -- "Yes" --> QU
     S["Fireflies sync<br/>Sync now or every 10 min"] --> L["List the account's meetings<br/>page by page"]
     L --> NEW{"New or changed?"}
     NEW -- "No" --> SKIP["Unchanged - nothing queued"]
     NEW -- "Yes" --> QU[("Queue<br/>meetings.ingest_requested_at")]
-    QU --> RUN["Ingest runner claims it<br/>max 3 at once, 20 min limit"]
+    QU --> RUN["Ingest runner claims it<br/>max 3 at once, default 20 min limit"]
     RUN --> F["Fetch transcript from Fireflies<br/>with the user's key"]
     F --> H{"Same content hash<br/>and already processed?"}
     H -- "Yes" --> I["Skip - idempotent"]
@@ -205,18 +204,18 @@ flowchart TD
 **Fireflies account sync :**
 - **Linking:** connecting checks the key with Fireflies, stores it encrypted, and starts a first sync at once.
 - **Full and incremental syncs:** the first sync, and one at least every 7 days, lists every meeting; the others list only meetings since the last sync, with 24 hours of overlap.
-- **Meetings removed from Fireflies:** a full sync schedules them for deletion in 7 days.
+- **Meetings removed from Fireflies:** a full sync schedules them for deletion after the retention period (`MEETING_RETENTION_DAYS`, default 7).
 - **Meetings owned by another account:** skipped and listed by title.
-- **Disconnecting:** removes the key at once and schedules synced meetings for deletion after 7 days; reconnecting the same account within that window keeps them.
+- **Disconnecting:** removes the key at once and schedules synced meetings for deletion after the same retention period; reconnecting the same account within that window keeps them.
 
 **Scheduled jobs :** a scheduler inside the backend wakes every 60 seconds; with several backend replicas, only one (elected with a database lock) runs the jobs:
 
 | Job | What It Does |
 | --- | --- |
 | Auto-sync | Syncs each account with Auto-sync on whose last sync is older than 10 minutes |
-| Retries | Re-queues temporary failures whose last attempt was over an hour ago, within their 7-day window |
+| Retries | Re-queues temporary failures whose last attempt is older than `FAILED_RETRY_INTERVAL_MINUTES` (default 60), within their retry window (`FAILED_RETRY_WINDOW_DAYS`, default 7) |
 | Key re-encryption | Re-encrypts stored Fireflies keys after the encryption key is rotated (hourly) |
-| Purge | Deletes meetings whose 7-day deletion date has passed (hourly) |
+| Purge | Deletes meetings whose deletion date has passed (hourly) |
 
 ### 4.3 Pipeline 2: Query Processing
 
@@ -262,7 +261,7 @@ Because the model reports which part it used, exactly those are cited. Greetings
 
 ### 4.4 Safeguards
 
-Independent layers, so if one fails the others still hold: login gate (valid JWT), internal key (the engine accepts only the backend), account scope (every SQL filtered by `user_id`), encrypted Fireflies keys (never sent back to the browser), password re-check for connecting Fireflies and deleting meetings, rate limits, grounded prompt, and a source filter that cites only what the answer used.
+Independent layers, so if one fails the others still hold: login gate (valid JWT), internal key (the engine accepts only the backend), account scope (every SQL filtered by `user_id`), encrypted Fireflies keys (never sent back to the browser), password re-check for connecting or disconnecting Fireflies and deleting meetings (5 wrong attempts per 15 minutes), a minimum of 8 characters for new passwords, rate limits, grounded prompt, and a source filter that cites only what the answer used.
 
 ## 5. Physical Layer
 
@@ -393,7 +392,7 @@ sequenceDiagram
     alt Paste a link
         U->>FE: Paste Fireflies link + project
         FE->>BE: POST /meetings/ingest-link (Bearer JWT)
-        BE->>BE: Verify JWT, parse link, check ID not owned by others
+        BE->>BE: Verify JWT, parse link, check Fireflies is linked and ID not owned by others
         BE->>DB: Mark meeting as queued
         BE-->>FE: 202 queued
     else Fireflies sync (Sync now or auto-sync)
@@ -422,12 +421,12 @@ sequenceDiagram
         EN-->>RN: level1_turns, level2_segments, level3_summary
         RN->>DB: BEGIN - project, meeting, topics, turns - COMMIT
     end
-    Note over RN,DB: On any error: meeting saved as FAILED with its cause,<br/>retried hourly for 7 days if the cause is temporary
+    Note over RN,DB: On any error: meeting saved as FAILED with its cause,<br/>retried (default: hourly for 7 days) if the cause is temporary
 ```
 
 ### 5.5 Sessions and the Interface
 
-**Sessions :** a login lasts 12 hours (`ACCESS_TOKEN_EXPIRE_MINUTES=720`) and is kept in a browser cookie, so refreshing the page does not log the user out. The frontend refreshes the token before it expires, an optional `SESSION_IDLE_TIMEOUT_MINUTES` can log out inactive users, and logging out ends every session of the account on every device. Every time limit is an environment setting, so no code change is needed to change one.
+**Sessions :** a login lasts 12 hours (`ACCESS_TOKEN_EXPIRE_MINUTES=720`) and is kept in a browser cookie, so refreshing the page does not log the user out. The frontend refreshes the token before it expires, an optional `SESSION_IDLE_TIMEOUT_MINUTES` can log out inactive users, and logging out ends every session of the account on every device. The session limits, ingestion timeout (`INGEST_TIMEOUT_SECONDS`), deletion retention and retry timing are environment settings, so no code change is needed to change them.
 
 **Interface :** the navigation bar appears only after login and holds the page links and the account menu. Each page has one job:
 

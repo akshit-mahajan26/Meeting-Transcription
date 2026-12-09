@@ -14,7 +14,7 @@ Then ask questions in a chat and get short answers with citations to the exact s
 - **Grounded chat** (LangGraph RAG): question rewrite, LLM-based intent routing, pgvector retrieval, answer synthesis, and citations to only the excerpts the model used.
 - **Question types:** inventory ("how many meetings…"), participant ("which meetings did X attend…"), content (decisions, commitments, summaries), date-aware and follow-up questions, plus small talk without a search.
 - **Per-account isolation:** every row carries a `user_id`, and every engine query filters on it.
-- **Graceful degradation:** LLM or embedding failures fall back to heuristics instead of failing the request.
+- **Failure handling:** if the LLM cannot write an answer, the user sees an error. Query rewriting, query analysis and topic titles have non-LLM backups, and retrieval falls back to keywords if embedding fails.
 
 ## Architecture
 
@@ -57,7 +57,7 @@ For a non-technical overview, see [docs/architecture_notion.md](docs/architectur
 - [uv](https://docs.astral.sh/uv/)
 - PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension
 - A Google Gemini API key
-- A Fireflies.ai API key
+- A Fireflies.ai API key for each user (entered in the app, not in `.env`)
 
 ## Getting started
 
@@ -92,8 +92,8 @@ The values that matter most:
 | `DATABASE_URL` | backend, engine | Same database for both. Backend uses `postgresql://…`; engine uses `postgresql+asyncpg://…` |
 | `ENGINE_API_KEY` | backend, engine | Shared secret of at least 16 characters; **must match** in both files |
 | `JWT_SECRET` | backend | Generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
-| `FIREFLIES_API_KEY` | backend | Used to fetch transcripts |
-| `GEMINI_API_KEY` | engine | LLM and embeddings. Without it, embeddings fall back to deterministic placeholder vectors |
+| `FIREFLIES_KEY_ENCRYPTION_KEY` | backend | Encrypts each user's Fireflies key; without it accounts cannot be linked and no meetings can be added. Generate with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `GEMINI_API_KEY` | engine | LLM and embeddings. Required when `AI_ENGINE_ENV=production`; without it in development, answers fail and embeddings are placeholder vectors |
 | `AI_ENGINE_URL` | backend | Default `http://localhost:8001` |
 | `FASTAPI_BACKEND_URL` | frontend | Default `http://localhost:8000` |
 | `ALLOW_SIGNUP` | backend | Set to `false` to disable new account registration |
@@ -124,7 +124,7 @@ The engine and backend read their host, port and auto-reload setting from their 
 | `AI_ENGINE_PORT` / `BACKEND_PORT` | `8001` / `8000` | Port |
 | `AI_ENGINE_ENV` / `BACKEND_ENV` | `development` | `development` turns on auto-reload when code changes |
 
-Open http://localhost:8501, create an account, paste a Fireflies transcript link on the **Ingest** page, and ask questions on the **Assistant** page.
+Open http://localhost:8501, create an account, connect your Fireflies account on the **Ingest** page, add a meeting (sync, or paste a transcript link), and ask questions on the **Assistant** page.
 
 Interactive API docs are at http://localhost:8000/docs (backend) and http://localhost:8001/docs (engine).
 
