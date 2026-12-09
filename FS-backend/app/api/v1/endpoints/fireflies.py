@@ -17,6 +17,7 @@ from ....schemas.fireflies import (
     ConnectRequest,
     DisconnectRequest,
     DisconnectResponse,
+    KeepResponse,
     PendingDeletion,
     SettingsRequest,
     StatusResponse,
@@ -70,6 +71,10 @@ def _status_sync(db: Session, user: UserModel) -> StatusResponse:
     deleted = db.execute(
         text("SELECT count(*) FROM meetings WHERE user_id = :u AND excluded_at IS NOT NULL"), {"u": user.id}
     ).scalar()
+    synced = db.execute(
+        text("SELECT count(*) FROM meetings WHERE user_id = :u AND source = 'fireflies_sync' AND excluded_at IS NULL"),
+        {"u": user.id},
+    ).scalar()
     return StatusResponse(
         linked=bool(user.fireflies_api_key_encrypted),
         account_email=user.fireflies_account_email,
@@ -81,6 +86,7 @@ def _status_sync(db: Session, user: UserModel) -> StatusResponse:
         last_sync_result=user.fireflies_last_sync_result,
         pending_deletion=PendingDeletion(meetings=count, purge_at=earliest) if count else None,
         deleted_meetings=int(deleted or 0),
+        synced_meetings=int(synced or 0),
         retention_days=get_settings().meeting_retention_days,
     )
 
@@ -115,11 +121,28 @@ def _apply_settings(db: Session, user: UserModel, payload: SettingsRequest) -> N
     db.commit()
 
 
-def _disconnect_sync(db: Session, user: UserModel) -> DisconnectResponse:
+KEEP_SQL = text(
+    "UPDATE meetings SET source = 'kept', purge_at = NULL "
+    "WHERE user_id = :u AND source = 'fireflies_sync' AND (purge_at IS NOT NULL OR :all)"
+)
+
+
+def _keep_meetings(db: Session, user: UserModel, everything: bool = False) -> int:
+    """Makes synced meetings permanent: source 'kept', so a disconnect and the retention purge never touch them.
+    By default only the meetings already scheduled for deletion; `everything` also takes the rest (used on disconnect)."""
+    count = db.execute(KEEP_SQL, {"u": user.id, "all": everything}).rowcount
+    db.commit()
+    return int(count or 0)
+
+
+def _disconnect_sync(db: Session, user: UserModel, keep_meetings: bool = False) -> DisconnectResponse:
     user.fireflies_api_key_encrypted = None
     user.fireflies_account_email = None
     user.fireflies_sync_project_id = None
     user.fireflies_auto_sync = False
+    if keep_meetings:
+        db.flush()  # the key removal and the keep commit together in _keep_meetings
+        return DisconnectResponse(purge_at=None, meetings_scheduled=0, meetings_kept=_keep_meetings(db, user, True))
     days = get_settings().meeting_retention_days
     result = db.execute(
         text(
@@ -201,6 +224,17 @@ async def disconnect(
 ) -> DisconnectResponse:
     await _check_password(user, payload.password.get_secret_value())
     _require_linked(user)
-    result = await run_in_threadpool(_disconnect_sync, db, user)
-    logger.info(f"Fireflies account unlinked for user {user.id}; {result.meetings_scheduled} meetings scheduled")
+    result = await run_in_threadpool(_disconnect_sync, db, user, payload.keep_meetings)
+    logger.info(
+        f"Fireflies account unlinked for user {user.id}; {result.meetings_scheduled} meetings scheduled, "
+        f"{result.meetings_kept} kept"
+    )
     return result
+
+
+@router.post("/keep", response_model=KeepResponse, summary="Keep the meetings scheduled for deletion")
+async def keep(user: UserModel = Depends(get_current_user), db: Session = Depends(get_db)) -> KeepResponse:
+    """Works linked or not, so meetings can be saved during the retention period after a disconnect."""
+    kept = await run_in_threadpool(_keep_meetings, db, user)
+    logger.info(f"User {user.id} kept {kept} meetings scheduled for deletion")
+    return KeepResponse(meetings_kept=kept)

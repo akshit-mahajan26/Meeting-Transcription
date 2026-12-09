@@ -20,7 +20,7 @@ STATUS_LABELS = {
 }
 RETRYABLE = {"retrying", "retries_stopped", "skipped"}
 TILES = ["processed", "queued", "processing", "retrying", "needs_attention"]
-SOURCES = {"link": "Link", "fireflies_sync": "Fireflies"}
+SOURCES = {"link": "Link", "fireflies_sync": "Fireflies", "kept": "Kept"}
 
 
 def group_of(meeting: dict[str, Any]) -> str:
@@ -62,7 +62,7 @@ def count_by_status(meetings: list[dict[str, Any]]) -> Counter:
 
 
 def filter_rows(meetings: list[dict[str, Any]], status: str, source: str) -> list[dict[str, Any]]:
-    """Filters by status label ('All' or a STATUS_LABELS value) and source label ('All', 'Link', 'Fireflies'),
+    """Filters by status label ('All' or a STATUS_LABELS value) and source label ('All', 'Link', 'Fireflies', 'Kept'),
     newest update first."""
     rows = [
         m for m in meetings
@@ -117,7 +117,7 @@ def _body() -> None:
 
     f1, f2, _ = st.columns([1, 1, 2])
     status = f1.selectbox("Status", ["All", *STATUS_LABELS.values()], key="ing_status")
-    source = f2.selectbox("Source", ["All", "Link", "Fireflies"], key="ing_source")
+    source = f2.selectbox("Source", ["All", *SOURCES.values()], key="ing_source")
     rows = filter_rows(meetings, status, source)
     if not rows:
         empty_state("Nothing to show", "No meetings match these filters." if meetings else "Add a meeting above to get started.")

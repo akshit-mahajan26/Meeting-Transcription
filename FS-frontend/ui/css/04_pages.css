@@ -96,6 +96,8 @@
 
 /* Popover menus: a comfortable width for the forms inside */
 [data-testid="stPopoverBody"] { min-width: 300px; }
+/* A popover that opens a dialog (Settings > Disconnect) must not stay open on top of it */
+body:has([data-testid="stDialog"]) [data-testid="stPopoverBody"] { display: none !important; }
 
 /* Dataframes sit flush inside cards */
 [class*="st-key-card_"] [data-testid="stDataFrame"] { border-radius: 10px; }

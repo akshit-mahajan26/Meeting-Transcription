@@ -69,7 +69,7 @@ def _form_n() -> int:
 
 def _reset_secret_fields() -> None:
     n = _form_n()
-    for name in ("ff_api_key", "ff_password", "ff_dlg_password"):
+    for name in ("ff_api_key", "ff_password", "ff_dlg_password", "ff_dlg_keep"):
         st.session_state.pop(f"{name}_{n}", None)
     st.session_state.pop(f"ff_restore_{n}", None)
     st.session_state[FORM_KEY] = n + 1
@@ -144,18 +144,22 @@ def _render_not_linked(projects: list[str]) -> None:
 def _disconnect_dialog(meetings: int, purge_date: str, days: int) -> None:
     st.write(
         "Disconnecting removes your Fireflies API key from this platform now. "
-        f"The {meetings} meetings synced from Fireflies will be permanently deleted on {purge_date} ({days} days from now). "
+        f"By default the {meetings} meetings synced from Fireflies are permanently deleted on {purge_date} ({days} days from now). "
         "Meetings you added by link are not affected. Reconnecting the same Fireflies account before then keeps them. "
         "Your key still works at Fireflies: to revoke it, regenerate it in Fireflies (Integrations → Fireflies API)."
     )
     n = _form_n()
+    keep = st.checkbox(
+        "Keep my synced meetings", key=f"ff_dlg_keep_{n}",
+        help="They stay in your library permanently and are no longer synced. This cannot be undone.",
+    )
     password = st.text_input("Your platform password", type="password", key=f"ff_dlg_password_{n}")
     cancel_col, ok_col = st.columns(2)
     if cancel_col.button("Cancel", width="stretch"):
         _reset_secret_fields()
         st.rerun()
     if ok_col.button("Disconnect", type="primary", width="stretch"):
-        res = fireflies_api.fireflies_disconnect(password)
+        res = fireflies_api.fireflies_disconnect(password, keep_meetings=keep)
         _reset_secret_fields()
         if res.get("success"):
             st.rerun()
@@ -181,7 +185,7 @@ def _settings_menu(status: dict[str, Any], projects: list[str]) -> None:
             _error(res)
     st.divider()
     pending = status.get("pending_deletion") or {}
-    count = pending.get("meetings", 0)
+    count = int(status.get("synced_meetings") or 0)
     days = status.get("retention_days", 7)
     purge = fmt_date(pending.get("purge_at")) or (datetime.now(UTC) + timedelta(days=days)).strftime("%Y-%m-%d")
     if st.button("Disconnect", icon=":material/link_off:", key="danger_ff_disconnect", width="stretch"):
@@ -255,6 +259,12 @@ def _body() -> bool:
     pending = status.get("pending_deletion")
     if pending:
         st.warning(f"{pending.get('meetings', 0)} synced meetings will be deleted on {fmt_date(pending.get('purge_at'))}.")
+        if st.button("Keep these meetings", icon=":material/bookmark:", key="ff_keep",
+                     help="Makes them permanent. They stay in your library and are no longer synced."):
+            res = fireflies_api.fireflies_keep()
+            if res.get("success"):
+                st.rerun()
+            _error(res)
     running = bool(status.get("sync_running"))
     if st.session_state.get(RUNNING_KEY) and not running:
         st.session_state[RUNNING_KEY] = False

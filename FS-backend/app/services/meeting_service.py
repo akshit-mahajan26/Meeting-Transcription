@@ -17,6 +17,7 @@ from . import failure_kinds
 from .fireflies_client import ROOT_DIR, safe_filename
 from .ownership import OwnershipError, claim_project, get_owned_meeting, unscope_project_id
 
+SYNCED_SOURCES = ("fireflies_sync", "kept")  # meetings that came from a Fireflies sync
 logger = logging.getLogger(__name__)
 
 
@@ -166,7 +167,7 @@ class MeetingService:
             error = "This meeting is already processed."
         elif meeting.ingest_requested_at is not None:
             error = "This meeting is already queued."
-        elif meeting.source == "fireflies_sync" and not has_fireflies_key:
+        elif meeting.source in SYNCED_SOURCES and not has_fireflies_key:
             error = "Reconnect Fireflies to retry this meeting."
         elif self.db.execute(
             text("SELECT updated_at > now() - interval '60 seconds' FROM meetings WHERE id = :m"),
@@ -191,6 +192,21 @@ class MeetingService:
         if meeting is None or meeting.excluded_at is not None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Meeting '{meeting_id}' not found.")
 
+    def keep_meeting(self, meeting_id: str) -> None:
+        """Makes a synced meeting permanent: source 'kept', so the retention purge never deletes it and a
+        disconnect leaves it alone. Idempotent; link and already kept meetings are left as they are."""
+        try:
+            meeting = get_owned_meeting(self.db, self.user_id, meeting_id, for_update=True)
+        except OwnershipError:
+            meeting = None
+        if meeting is None or meeting.excluded_at is not None:
+            self.db.rollback()
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Meeting '{meeting_id}' not found.")
+        if meeting.source == "fireflies_sync":
+            meeting.source = "kept"
+        meeting.purge_at = None
+        self.db.commit()
+
     def delete_meeting(self, meeting_id: str) -> bool:
         """Deletes a meeting (link) or turns it into an EXCLUDED marker (synced). Returns kept_marker."""
         try:
@@ -206,7 +222,7 @@ class MeetingService:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="This meeting is being processed. Try again when it has finished.",
             )
-        keep = meeting.source == "fireflies_sync"
+        keep = meeting.source in SYNCED_SOURCES  # a marker stops a later sync from adding the deleted meeting back
         if keep:
             for model in (MeetingTopicModel, SpeakerTurnModel):
                 self.db.query(model).filter(model.meeting_id == meeting_id, model.user_id == self.user_id).delete(

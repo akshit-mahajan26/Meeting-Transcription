@@ -30,5 +30,10 @@ def fireflies_sync(include_deleted: bool = False) -> dict[str, Any]:
     return backend_call("POST", "/fireflies/sync", json={"include_deleted": include_deleted})
 
 
-def fireflies_disconnect(password: str) -> dict[str, Any]:
-    return backend_call("POST", "/fireflies/disconnect", json={"password": password})
+def fireflies_disconnect(password: str, keep_meetings: bool = False) -> dict[str, Any]:
+    return backend_call("POST", "/fireflies/disconnect", json={"password": password, "keep_meetings": keep_meetings})
+
+
+def fireflies_keep() -> dict[str, Any]:
+    """Makes the meetings scheduled for deletion permanent."""
+    return backend_call("POST", "/fireflies/keep")

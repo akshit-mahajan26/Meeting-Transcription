@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
-from services.meetings_api import delete_meeting, set_meeting_project
+from services.meetings_api import delete_meeting, keep_meeting, set_meeting_project
 from ui.components import empty_state, page_header, pill_html, stat_tiles, turn_card
 from ui.meeting_actions import failed_meetings, render_failed
 from ui.nav import go
@@ -21,6 +21,8 @@ from utils.formatting import (
 )
 
 PAGE_SIZE = 50
+SOURCE_TEXT = {"link": "From Link", "fireflies_sync": "From Fireflies", "kept": "Kept from Fireflies"}
+KEEP_HELP = "Keeps this meeting permanently: it stays after you disconnect Fireflies and is no longer synced."
 TRANSCRIPT_HEIGHT = 560  # px; the transcript tab scrolls inside a box of this height
 LIST_LIMIT = 200  # rows in the library list; search narrows the rest
 VIEW_KEY = "meetings_view"  # "library" or "failed"; other pages set it to open a view
@@ -92,10 +94,10 @@ def _project_editor(meeting_id: str, current: str | None, all_meetings: list[dic
 
 def _detail_header(meeting_id: str, meeting: dict) -> None:
     project = meeting.get("project_id")
-    source = "Fireflies" if meeting.get("source") == "fireflies_sync" else "Link"
+    source = SOURCE_TEXT.get(meeting.get("source") or "link", "From Link")
     meta = (
         f"<span>{esc(format_meeting_date(meeting.get('date')))}</span>"
-        f"{pill_html(project, 'accent') if project else pill_html(NO_PROJECT)}<span>From {source}</span>"
+        f"{pill_html(project, 'accent') if project else pill_html(NO_PROJECT)}<span>{source}</span>"
     )
     title_col, ask_col, menu_col = st.columns([3.4, 1.6, 1.6], vertical_alignment="center")
     title_col.markdown(
@@ -108,6 +110,15 @@ def _detail_header(meeting_id: str, meeting: dict) -> None:
     with menu_col.popover("Manage", icon=":material/tune:", width="stretch"):
         _project_editor(meeting_id, project, load_meetings())
         st.divider()
+        if meeting.get("source") == "fireflies_sync":
+            if st.button("Keep this meeting", icon=":material/bookmark:", key=f"keep_meeting_{meeting_id}",
+                         width="stretch", help=KEEP_HELP):
+                res = keep_meeting(meeting_id)
+                if res.get("success"):
+                    refresh_data()
+                    st.session_state.meeting_kept_toast = True
+                    st.rerun()
+                st.error(res.get("error") or "Could not keep the meeting.", icon=":material/error:")
         if st.button("Delete meeting", icon=":material/delete:", key=f"danger_meeting_del_{meeting_id}", width="stretch"):
             _delete_dialog(meeting_id)
 
@@ -233,6 +244,8 @@ def render() -> None:
     page_header("Meetings", "Browse your library, read transcripts, and manage your meetings.")
     if st.session_state.pop("meeting_deleted_toast", False):
         st.toast("Meeting deleted.", icon=":material/check:")
+    if st.session_state.pop("meeting_kept_toast", False):
+        st.toast("Meeting kept.", icon=":material/check:")
     all_meetings = load_meetings()
     meetings = [m for m in all_meetings if m.get("status") == "PROCESSED"]
     failed = failed_meetings(all_meetings)

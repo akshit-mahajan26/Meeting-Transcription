@@ -115,7 +115,7 @@ class MeetingModel(Base):
     status = Column(String(50), default="PROCESSED", nullable=False)
     ingest_requested_at = Column(DateTime(timezone=True), nullable=True)  # queued for ingestion (in-process runner)
     ingest_claimed_at = Column(DateTime(timezone=True), nullable=True)  # a runner is processing it since this time
-    source = Column(String(20), nullable=False, default="link", server_default="link")  # link | fireflies_sync
+    source = Column(String(20), nullable=False, default="link", server_default="link")  # link | fireflies_sync | kept (a synced meeting the user chose to keep)
     purge_at = Column(DateTime(timezone=True), nullable=True)  # permanently deleted at this time (7-day retention)
     retry_until = Column(DateTime(timezone=True), nullable=True)  # FAILED only: auto-retried until then; null = skipped
     excluded_at = Column(DateTime(timezone=True), nullable=True)  # synced meeting deleted by the user (status EXCLUDED)

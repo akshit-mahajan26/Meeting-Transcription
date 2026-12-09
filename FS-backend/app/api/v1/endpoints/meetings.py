@@ -124,6 +124,16 @@ async def retry_meeting(
     return {"status": "queued"}
 
 
+@router.post(
+    "/{meeting_id}/keep",
+    status_code=status.HTTP_200_OK,
+    summary="Keep a synced meeting permanently (it is no longer synced or purged)",
+)
+async def keep_meeting(meeting_id: str, service: MeetingService = Depends(get_meeting_service)) -> dict[str, bool]:
+    await run_in_threadpool(service.keep_meeting, meeting_id)
+    return {"kept": True}
+
+
 class DeleteRequest(BaseModel):
     password: SecretStr
 

@@ -35,7 +35,7 @@ async def run_fireflies_ingest(
         if api_key is None:  # every account uses only its own key; there is no shared server key
             raise FirefliesDisconnected("Fireflies is disconnected. Reconnect to retry this meeting.", kind="disconnected")
         client = FirefliesClient(api_key=api_key)
-        is_link = source != "fireflies_sync"
+        is_link = source == "link"  # synced and kept meetings take their title from Fireflies
         try:
             transcript_data = await client.fetch_transcript_by_id(
                 transcript_id=transcript_id,

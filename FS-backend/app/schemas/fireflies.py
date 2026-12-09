@@ -14,6 +14,7 @@ class ConnectRequest(BaseModel):
 
 class DisconnectRequest(BaseModel):
     password: SecretStr
+    keep_meetings: bool = False  # keep every synced meeting permanently instead of scheduling it for deletion
 
 
 class SettingsRequest(BaseModel):
@@ -43,9 +44,15 @@ class StatusResponse(BaseModel):
     last_sync_result: dict[str, Any] | None
     pending_deletion: PendingDeletion | None
     deleted_meetings: int = 0
+    synced_meetings: int = 0  # meetings a disconnect would schedule for deletion
     retention_days: int  # MEETING_RETENTION_DAYS, shown in the disconnect dialog
 
 
 class DisconnectResponse(BaseModel):
-    purge_at: datetime
+    purge_at: datetime | None  # None when the meetings were kept
     meetings_scheduled: int
+    meetings_kept: int = 0
+
+
+class KeepResponse(BaseModel):
+    meetings_kept: int

@@ -17,6 +17,11 @@ def retry_meeting(meeting_id: str) -> dict[str, Any]:
     return backend_call("POST", f"/meetings/{meeting_id}/retry")
 
 
+def keep_meeting(meeting_id: str) -> dict[str, Any]:
+    """POST /meetings/{id}/keep: makes a synced meeting permanent (no longer synced or purged)."""
+    return backend_call("POST", f"/meetings/{meeting_id}/keep")
+
+
 def delete_meeting(meeting_id: str, password: str) -> dict[str, Any]:
     """POST /meetings/{id}/delete: 200 deleted, 403 wrong password, 404, or 409 while processing."""
     return backend_call("POST", f"/meetings/{meeting_id}/delete", json={"password": password})
