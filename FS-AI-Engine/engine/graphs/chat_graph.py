@@ -15,7 +15,9 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+import langsmith
 from langgraph.graph import END, START, StateGraph
+from langsmith import Client, traceable
 
 from ..core.config import settings
 from .chat_nodes import ChatState, fallback_node
@@ -102,6 +104,92 @@ compiled_chat_graph = build_chat_graph()
 
 
 # ============================================================================
+# LangSmith: node spans show the state, minus the bulky parts (catalogs, vectors, chunk text)
+# ============================================================================
+
+
+def _brief_chunk(chunk: Any) -> Any:
+    if not isinstance(chunk, dict):
+        return chunk
+    brief = {k: chunk[k] for k in ("meeting_title", "speaker", "start_time", "similarity_score") if k in chunk}
+    brief["text"] = str(chunk.get("text") or chunk.get("content") or "")[:150]
+    return brief
+
+
+def _brief_chunks(chunks: list) -> list:
+    shown = [_brief_chunk(c) for c in chunks[:5]]
+    return shown + ([f"... +{len(chunks) - 5} more"] if len(chunks) > 5 else [])
+
+
+def _count(label: str):
+    return lambda v: f"{len(v)} {label}" if isinstance(v, list) else v
+
+
+_STATE_SUMMARIES = {
+    "available_meetings": _count("meetings"),
+    "available_projects": _count("projects"),
+    "available_speakers": _count("speakers"),
+    "history": _count("turns"),
+    "citations": _count("citations"),
+    "query_embedding": lambda v: f"[{len(v)} dims]" if isinstance(v, list) else v,
+    "retrieved_chunks": lambda v: _brief_chunks(v) if isinstance(v, list) else v,
+    "relevant_meetings": lambda v: (
+        [{k: m.get(k) for k in ("id", "title", "date") if isinstance(m, dict) and k in m} for m in v]
+        if isinstance(v, list)
+        else v
+    ),
+}
+
+
+def _slim_state(data: Any) -> Any:
+    """Replaces the bulky ChatState fields in a run's inputs/outputs with short summaries (one level of nesting)."""
+    if not isinstance(data, dict):
+        return data
+    slim = {k: _STATE_SUMMARIES[k](v) if k in _STATE_SUMMARIES else v for k, v in data.items()}
+    if isinstance(slim.get("state"), dict):
+        slim["state"] = _slim_state(slim["state"])
+    return slim
+
+
+try:
+    # Applies to every run sent to LangSmith; only dicts holding those state fields are changed
+    langsmith.configure(client=Client(hide_inputs=_slim_state, hide_outputs=_slim_state))
+except Exception:  # tracing must never stop the chatbot from starting
+    logger.warning("LangSmith state trimming could not be installed", exc_info=True)
+
+
+# ============================================================================
+# Readable LangSmith root run: the question and scope in, the answer and how it was reached out
+# (the nodes below it still carry the full state; this is the line to read first)
+# ============================================================================
+
+
+def _trace_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
+    return {k: inputs.get(k) for k in ("query", "project_id", "meeting_id", "speaker")} | {
+        "history_turns": len(inputs.get("history") or [])
+    }
+
+
+def _trace_outputs(outputs: Any) -> dict[str, Any]:
+    state = outputs.get("output") if isinstance(outputs, dict) and "output" in outputs else outputs
+    if isinstance(state, list):  # streamed run: the last item is ("final", state)
+        state = next((p[1] for p in reversed(state) if isinstance(p, (tuple, list)) and p and p[0] == "final"), {})
+    state = state if isinstance(state, dict) else {}
+    return {
+        "answer": state.get("answer"),
+        "routing_mode": state.get("routing_mode"),
+        "query_intent": state.get("query_intent"),
+        "rewritten_query": state.get("query"),
+        "chunks_retrieved": len(state.get("retrieved_chunks") or []),
+        "citations": state.get("citations_count"),
+        "provenance_verified": state.get("provenance_verified"),
+        "llm_model_used": state.get("llm_model_used"),
+        "latency_ms": state.get("latency_ms"),
+        "reasoning": state.get("reasoning"),
+    }
+
+
+# ============================================================================
 # Asynchronous Execution Entrypoints
 # ============================================================================
 
@@ -152,6 +240,7 @@ def _finish(final_state: dict[str, Any], start_time: float) -> dict[str, Any]:
     return final_state
 
 
+@traceable(name="chat_query", run_type="chain", process_inputs=_trace_inputs, process_outputs=_trace_outputs)
 async def run_chat_graph(
     query: str,
     user_id: str,
@@ -173,6 +262,7 @@ async def run_chat_graph(
 _PIPELINE_STATUS = {"records": "Looking up meeting records…", "rag": "Searching transcripts…"}
 
 
+@traceable(name="chat_query_stream", run_type="chain", process_inputs=_trace_inputs, process_outputs=_trace_outputs)
 async def stream_chat_graph(
     query: str,
     user_id: str,

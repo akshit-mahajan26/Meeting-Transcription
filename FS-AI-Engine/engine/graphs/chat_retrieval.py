@@ -185,13 +185,14 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
             # wrong: drop it instead of answering "not found" from the wrong meeting. A scope the user picked
             # explicitly in the UI is never overridden.
             widened = False
-            if scope_sql and state.get("meeting_scope_inferred") and has_vector and not state.get("time_scope"):
+            empty_scope = not rows and bool(scope_sql) and bool(state.get("meeting_scope_inferred"))
+            if scope_sql and state.get("meeting_scope_inferred") and (empty_scope or (has_vector and not state.get("time_scope"))):
                 wide_parts = [p for p in query_parts if p not in scope_sql]
                 wide_params = {k: v for k, v in params.items() if k not in ("m_id", "m_ids")}
                 wide_rows = await run_query(wide_parts, wide_params)
                 scoped_best = max((float(r[10] or 0.0) for r in rows), default=-1.0)
                 wide_best = max((float(r[10] or 0.0) for r in wide_rows), default=-1.0)
-                if wide_best > scoped_best + INFERRED_SCOPE_MARGIN:
+                if (empty_scope and wide_rows) or wide_best > scoped_best + INFERRED_SCOPE_MARGIN:
                     logger.info(
                         f"[LANGGRAPH: VECTOR_RETRIEVAL] Inferred meeting scope dropped "
                         f"(best similarity {scoped_best:.3f} inside it vs {wide_best:.3f} across all meetings)."

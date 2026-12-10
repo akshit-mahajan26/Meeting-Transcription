@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 
+from langsmith.wrappers import wrap_openai
 from openai import AsyncOpenAI
 
 from ..core.config import settings
@@ -41,11 +42,15 @@ class LLMClient:
         self._client: AsyncOpenAI | None = None
         key = settings.GEMINI_API_KEY
         if key and not key.startswith("mock"):
-            self._client = AsyncOpenAI(
-                base_url=self.base_url,
-                api_key=key,
-                max_retries=settings.llm_max_retries,
-                timeout=settings.llm_timeout_seconds,
+            # wrap_openai makes every Gemini call its own LangSmith span: prompt, answer, model, tokens, latency
+            self._client = wrap_openai(
+                AsyncOpenAI(
+                    base_url=self.base_url,
+                    api_key=key,
+                    max_retries=settings.llm_max_retries,
+                    timeout=settings.llm_timeout_seconds,
+                ),
+                chat_name="Gemini chat",
             )
 
     async def generate_chat_completion(

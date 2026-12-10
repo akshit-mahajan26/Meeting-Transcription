@@ -3,6 +3,7 @@ import hashlib
 import logging
 import math
 
+from langsmith import traceable
 from openai import AsyncOpenAI, OpenAIError
 
 from ..core.config import Settings, settings
@@ -58,6 +59,19 @@ class EmbeddingService:
                 timeout=self.config.llm_timeout_seconds,
             )
 
+    @traceable(
+        name="Gemini embeddings",
+        run_type="embedding",
+        process_inputs=lambda i: {
+            "texts": len(i.get("texts") or []),
+            "first_text": (i.get("texts") or [""])[0][:200],
+            "purpose": i.get("purpose"),
+        },
+        process_outputs=lambda o: {
+            "vectors": len((o or {}).get("output") or []),
+            "dimensions": len(((o or {}).get("output") or [[]])[0]),
+        },
+    )
     async def generate_embeddings(self, texts: list[str], purpose: str = "ingest") -> list[list[float]]:
         """
         Asynchronously generate high-dimensional vector embeddings for a list of text strings routed through Gemini.

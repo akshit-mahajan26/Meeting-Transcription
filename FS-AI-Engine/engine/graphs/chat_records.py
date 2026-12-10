@@ -8,6 +8,7 @@ Verified database records the synthesis prompt is grounded in:
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -194,3 +195,35 @@ def meetings_in_date_range(
     else:
         label = f"{start.isoformat()} onwards" if start else f"{end.isoformat()} and earlier"
     return sorted(matched, key=lambda m: str(m.get("date") or "")), label
+
+
+# Each meeting with how many transcript turns it has (a PROCESSED meeting can still have none)
+_MEETINGS_SQL = (
+    "SELECT m.id, m.title, m.project_id, m.date, "
+    "(SELECT count(*) FROM speaker_turns t WHERE t.meeting_id = m.id AND t.user_id = :u_id) AS turns "
+    "FROM meetings m WHERE m.user_id = :u_id AND m.status = 'PROCESSED'"
+)
+
+
+def _has_transcript(meeting: dict[str, Any]) -> bool:
+    """False only when the meeting is known to have no transcript turns (unknown counts as searchable)."""
+    return meeting.get("turns") != 0
+
+
+def pick_by_time_scope(meetings: list[dict[str, Any]], time_scope: str | None) -> dict[str, Any] | None:
+    """The newest ('latest') or oldest ('earliest') of the meetings by date; None for any other scope or no meetings."""
+    if not meetings or time_scope not in ("latest", "earliest"):
+        return None
+    return (max if time_scope == "latest" else min)(meetings, key=lambda m: str(m.get("date") or ""))
+
+
+def project_named_in(query: str, projects: list[dict[str, Any]]) -> str | None:
+    """ID of the one project whose ID or name appears as whole words in the question, else None."""
+    lowered = query.lower()
+    found = set()
+    for p in projects:
+        names = {str(p.get("id") or ""), _unscope_proj(p.get("id")) or "", str(p.get("name") or "")}
+        names |= {n[8:] for n in list(names) if n.lower().startswith("project ")}
+        if any(n and re.search(rf"(?<!\w){re.escape(n.lower())}(?!\w)", lowered) for n in names):
+            found.add(p["id"])
+    return found.pop() if len(found) == 1 else None

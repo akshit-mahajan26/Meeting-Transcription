@@ -30,10 +30,14 @@ from .chat_query import (
     is_name_token_match,
 )
 from .chat_records import (
+    _MEETINGS_SQL,
+    _has_transcript,
     _unscope_proj,
     build_catalog_records,
     format_meeting_date,
     meetings_in_date_range,
+    pick_by_time_scope,
+    project_named_in,
 )
 from .chat_retrieval import embed_query_node, enrich_chunk_text, vector_retrieval_node
 from .chat_rewrite import rewrite_query
@@ -70,6 +74,7 @@ __all__ = [
 # Query understanding steps (run as the "understand" subgraph; see chat_subgraphs.py)
 # ============================================================================
 
+
 async def load_context_node(state: ChatState) -> dict[str, Any]:
     """
     Step 1: Load the account's meetings, projects and speakers from PostgreSQL.
@@ -90,18 +95,18 @@ async def load_context_node(state: ChatState) -> dict[str, Any]:
         }
 
     async with AsyncSessionLocal() as session:
-        if project_id:
-            m_res = await session.execute(
-                text("SELECT id, title, project_id, date FROM meetings WHERE user_id = :u_id AND project_id = :p_id AND status = 'PROCESSED'"),
-                {"u_id": user_id, "p_id": project_id},
-            )
-        else:
-            m_res = await session.execute(
-                text("SELECT id, title, project_id, date FROM meetings WHERE user_id = :u_id AND status = 'PROCESSED'"), {"u_id": user_id}
-            )
+        sql, params = (
+            (_MEETINGS_SQL + " AND m.project_id = :p_id", {"u_id": user_id, "p_id": project_id})
+            if project_id
+            else (_MEETINGS_SQL, {"u_id": user_id})
+        )
+        m_res = await session.execute(text(sql), params)
         meetings_db = m_res.fetchall()
         available_meetings = [
-            {"id": m[0], "title": (m[1] or m[0]).strip(), "project_id": _unscope_proj(m[2]), "date": format_meeting_date(m[3])}
+            {
+                "id": m[0], "title": (m[1] or m[0]).strip(), "project_id": _unscope_proj(m[2]),
+                "date": format_meeting_date(m[3]), "turns": int(m[4]) if len(m) > 4 and m[4] is not None else None,
+            }
             for m in meetings_db
         ]
 
@@ -187,8 +192,8 @@ async def resolve_scope_node(state: ChatState) -> dict[str, Any]:
         date_from, date_to = analysis.date_from, analysis.date_to
         cross_meeting = analysis.cross_meeting
 
-        if not project_id and analysis.project_id:
-            project_id = analysis.project_id
+        if not project_id:
+            project_id = analysis.project_id or project_named_in(state.get("query", ""), state.get("available_projects") or [])
 
         # Speaker from the analysis step
         if not resolved_speakers and analysis.speaker:
@@ -199,7 +204,11 @@ async def resolve_scope_node(state: ChatState) -> dict[str, Any]:
         if resolved_meeting_id:
             m_title = meetings_dict.get(resolved_meeting_id, resolved_meeting_id)
             reasoning = f"Scoped to meeting '{m_title}' ({resolved_meeting_id})"
-        elif analysis.meeting_id and analysis.meeting_id in meetings_dict:
+        elif (
+            analysis.meeting_id
+            and analysis.meeting_id in meetings_dict
+            and not (project_id and time_scope in ("latest", "earliest") and not cross_meeting)
+        ):
             resolved_meeting_id = analysis.meeting_id
             m_title = meetings_dict[resolved_meeting_id]
             reasoning = f"Scoped to meeting '{m_title}' ({resolved_meeting_id})"
@@ -217,7 +226,10 @@ async def resolve_scope_node(state: ChatState) -> dict[str, Any]:
                 no_meeting_on_date = date_label
                 reasoning = f"No meeting was held on {date_label}"
             else:
-                rel_pool = available_meetings
+                rel_pool = [
+                    m for m in available_meetings
+                    if _has_transcript(m) and (not project_id or m.get("project_id") == project_id)
+                ]
                 if resolved_speakers:
                     clauses = [_speaker_clause(f"rs_{i}") for i in range(len(resolved_speakers))]
                     rs_params = {"u_id": user_id} | {f"rs_{i}": f"%{s.lower()}%" for i, s in enumerate(resolved_speakers)}
@@ -228,21 +240,12 @@ async def resolve_scope_node(state: ChatState) -> dict[str, Any]:
                         )
                         spoke_in = {r[0] for r in rs_res.fetchall()}
                     if spoke_in:
-                        rel_pool = [m for m in available_meetings if m["id"] in spoke_in]
-                m_id = None
-                meeting_reasoning = (
-                    "Cross-meeting query: searching across all meetings" if cross_meeting
-                    else "Universal semantic vector search across meeting transcripts"
-                )
-                if not m_id and not cross_meeting and time_scope == "latest" and rel_pool:
-                    newest = max(rel_pool, key=lambda m: str(m.get("date") or ""))
-                    m_id, meeting_reasoning = newest["id"], f"Most recent meeting: '{newest['title']}' ({newest['id']})"
-                elif not m_id and not cross_meeting and time_scope == "earliest" and rel_pool:
-                    earliest = min(rel_pool, key=lambda m: str(m.get("date") or ""))
-                    m_id, meeting_reasoning = earliest["id"], f"Earliest meeting: '{earliest['title']}' ({earliest['id']})"
-                if m_id:
-                    resolved_meeting_id = m_id
-                    reasoning = meeting_reasoning
+                        rel_pool = [m for m in rel_pool if m["id"] in spoke_in]
+                picked = None if cross_meeting else pick_by_time_scope(rel_pool, time_scope)
+                if picked:
+                    resolved_meeting_id = picked["id"]
+                    label = "Most recent" if time_scope == "latest" else "Earliest"
+                    reasoning = f"{label} meeting: '{picked['title']}' ({picked['id']})"
 
     else:
         # Fallback when running without a database session: only the speaker and an explicitly named meeting apply
@@ -303,12 +306,8 @@ async def lookup_records_node(state: ChatState) -> dict[str, Any]:
 
             # Intent-driven routing logic
             if query_intent == QueryIntent.PARTICIPANT_INVOLVEMENT and resolved_speakers:
-                spk_clauses = []
-                params = {"u_id": user_id}
-                for idx, s in enumerate(resolved_speakers):
-                    p_name = f"s_param_{idx}"
-                    spk_clauses.append(_speaker_clause(p_name))
-                    params[p_name] = f"%{s.lower()}%"
+                spk_clauses = [_speaker_clause(f"s_param_{i}") for i in range(len(resolved_speakers))]
+                params = {"u_id": user_id} | {f"s_param_{i}": f"%{s.lower()}%" for i, s in enumerate(resolved_speakers)}
 
                 spk_sql = (
                     "SELECT m.id, m.title, m.date, count(t.turn_id) as turn_count "
@@ -318,37 +317,37 @@ async def lookup_records_node(state: ChatState) -> dict[str, Any]:
                     "GROUP BY m.id, m.title, m.date "
                     "ORDER BY m.date DESC NULLS LAST"
                 )
-                m_spk_res = await session.execute(text(spk_sql), params)
-                m_candidates = m_spk_res.fetchall()
+                m_candidates = (await session.execute(text(spk_sql), params)).fetchall()
                 if m_candidates:
                     relevant_meetings = [
                         {"id": r[0], "title": (r[1] or r[0]).strip(), "date": format_meeting_date(r[2]), "turns": r[3]}
                         for r in m_candidates
                     ]
-                    if time_scope == "latest":
-                        latest_m = relevant_meetings[0]
-                        resolved_meeting_id = latest_m["id"]
-                        relevant_meetings = [latest_m]
-                        reasoning = f"Most recent meeting for participant(s) {', '.join(resolved_speakers)}: '{latest_m['title']}' ({latest_m['id']}) on {latest_m.get('date', 'not recorded')}"
-                    elif time_scope == "earliest":
-                        earliest_m = relevant_meetings[-1]
-                        resolved_meeting_id = earliest_m["id"]
-                        relevant_meetings = [earliest_m]
-                        reasoning = f"Earliest meeting for participant(s) {', '.join(resolved_speakers)}: '{earliest_m['title']}' ({earliest_m['id']}) on {earliest_m.get('date', 'not recorded')}"
+                    who = ", ".join(resolved_speakers)
+                    if time_scope in ("latest", "earliest"):
+                        picked = relevant_meetings[0] if time_scope == "latest" else relevant_meetings[-1]
+                        resolved_meeting_id = picked["id"]
+                        relevant_meetings = [picked]
+                        label = "Most recent" if time_scope == "latest" else "Earliest"
+                        reasoning = (
+                            f"{label} meeting for participant(s) {who}: '{picked['title']}' ({picked['id']}) "
+                            f"on {picked.get('date', 'not recorded')}"
+                        )
                     else:
                         m_titles_summary = ", ".join(f"'{m['title']}'" for m in relevant_meetings)
-                        reasoning = f"Found {len(relevant_meetings)} meeting(s) for participant(s) {', '.join(resolved_speakers)}: {m_titles_summary}"
+                        reasoning = (
+                            f"Found {len(relevant_meetings)} meeting(s) for participant(s) {who}: {m_titles_summary}"
+                        )
                 else:
                     reasoning = f"No meeting records found for participant(s): {', '.join(resolved_speakers)}"
 
             elif query_intent == QueryIntent.CATALOG:
                 # Catalog answers always carry projects, meetings and participants (see build_catalog_records)
-                ent_desc = (
-                    f"{len(available_projects)} project(s), {len(available_meetings)} meeting(s), "
-                    f"{len(available_speakers)} participant(s)"
-                )
                 if "Catalog query:" not in reasoning:
-                    reasoning = f"Catalog query resolved against relational database: {ent_desc}"
+                    reasoning = (
+                        f"Catalog query resolved against relational database: {len(available_projects)} project(s), "
+                        f"{len(available_meetings)} meeting(s), {len(available_speakers)} participant(s)"
+                    )
 
             else:
                 if resolved_speakers and not resolved_meeting_id:
