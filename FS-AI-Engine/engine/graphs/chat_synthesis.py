@@ -347,6 +347,16 @@ async def fallback_node(state: ChatState) -> dict[str, Any]:
         f"[LANGGRAPH: FALLBACK] Zero matching transcript excerpts found in vector database for query '{query}'."
     )
 
+    if state.get("embedding_failed"):
+        return {
+            "answer": "We ran into a technical difficulty while searching your meetings. Please try again in a moment.",
+            "citations": [],
+            "citations_count": 0,
+            "provenance_verified": False,
+            "routing_mode": "LANGGRAPH_UNAVAILABLE",
+            "reasoning": "Search could not run",
+        }
+
     if state.get("no_meeting_on_date"):
         fallback_answer = (
             f"No meetings are recorded for {state['no_meeting_on_date']}. "

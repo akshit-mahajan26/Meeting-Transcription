@@ -85,7 +85,11 @@ def build_rag_subgraph():
     graph.add_node("fallback", fallback_node)
 
     graph.add_edge(START, "embed_query")
-    graph.add_edge("embed_query", "vector_retrieval")
+    graph.add_conditional_edges(
+        "embed_query",
+        lambda state: "fallback" if state.get("embedding_failed") else "vector_retrieval",
+        {"fallback": "fallback", "vector_retrieval": "vector_retrieval"},
+    )
     graph.add_conditional_edges(
         "vector_retrieval",
         route_after_retrieval,

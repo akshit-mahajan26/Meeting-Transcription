@@ -47,6 +47,7 @@ class ChatState(TypedDict, total=False):
     extracted_speaker: str | None
     extracted_speakers: list[str] | None
     query_embedding: list[float]
+    embedding_failed: bool  # the query could not be embedded, so transcript search cannot be ranked
     retrieved_chunks: list[dict[str, Any]]
     relevant_meetings: list[dict[str, Any]] | None
     available_meetings: list[dict[str, Any]] | None

@@ -67,9 +67,9 @@ async def embed_query_node(state: ChatState) -> dict[str, Any]:
     try:
         vectors = await embedding_service.generate_embeddings([query], purpose="chat")
         query_vector = vectors[0] if vectors else []
-    except Exception as exc:  # keyword scoring still works without a query vector
-        logger.warning(f"[LANGGRAPH: EMBED_QUERY] Embedding failed, using keyword retrieval only: {exc}")
-        query_vector = []
+    except Exception as exc:  # unranked results would read as a real answer, so the question is not searched
+        logger.error(f"[LANGGRAPH: EMBED_QUERY] Embedding failed, the question will not be searched: {exc}")
+        return {"query_embedding": [], "embedding_failed": True}
 
     latency_ms = (time.time() - embed_start) * 1000
     logger.info(
