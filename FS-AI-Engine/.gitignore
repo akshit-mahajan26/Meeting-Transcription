@@ -24,3 +24,9 @@ __pycache__/
 
 # Transcripts JSON dumps
 transcripts/
+
+# Evaluation questions hold meeting content
+evals/questions.jsonl
+
+# Local backups
+backups/

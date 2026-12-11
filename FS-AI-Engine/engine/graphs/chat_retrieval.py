@@ -18,15 +18,35 @@ from sqlalchemy import text
 from ..core.config import get_settings
 from ..core.database import AsyncSessionLocal
 from ..services.embedding_service import EmbeddingService
-from .chat_query import MEETING_STOP_WORDS, ChatState, _speaker_clause, _state_speakers
+from .chat_query import ChatState
 from .chat_retrieval_sql import VEC_SIM_TOKEN, fetch_candidates, legacy_sql, pgvector_supports_iterative
 
 # Dedicated AI Service Logger
 logger = logging.getLogger("fs-ai-engine.chat_graph")
 
 
-# How much better (cosine similarity) the best match across all meetings must be before a guessed scope is dropped
-INFERRED_SCOPE_MARGIN = 0.05
+# General English grammatical and conversational stop words
+MEETING_STOP_WORDS = {
+    "and", "or", "the", "in", "on", "at", "to", "for", "of", "with", "by", "from",
+    "about", "into", "through", "after", "before", "between", "under", "above",
+    "all", "any", "both", "each", "few", "more", "most", "other", "some", "such",
+    "no", "nor", "not", "only", "own", "same", "so", "than", "too", "very",
+    "can", "will", "just", "should", "now", "what", "which", "who", "whom",
+    "this", "that", "these", "those", "am", "is", "are", "was", "were", "be",
+    "been", "being", "have", "has", "had", "having", "do", "does", "did", "doing",
+    "would", "could", "tell", "show", "give", "summarize", "summary", "notes",
+    "point", "points", "key", "action", "item", "items", "decision", "decisions",
+    "discussion", "discussions", "review", "sync", "call", "meeting", "meetings",
+    "transcript", "transcripts", "overview", "details", "detail", "update", "updates",
+    "hello", "hi", "hey", "direct", "test",
+    "calls", "syncs", "reviews", "session", "sessions", "standup", "standups"
+}
+
+
+
+def _speaker_clause(param: str) -> str:
+    """SQL fragment matching a speaker (metadata or column) against a LIKE parameter."""
+    return f"(t.metadata->>'speaker' ILIKE :{param} OR LOWER(t.speaker_name) LIKE :{param})"
 
 
 def enrich_chunk_text(speaker: str, timestamp: str, text: str) -> str:
@@ -96,7 +116,7 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
     query = state.get("query", "").strip()
     query_lower = query.lower()
     query_vector = state.get("query_embedding", [])
-    resolved_speakers: list[str] = _state_speakers(state)
+    resolved_speakers: list[str] = state.get("speakers") or []
 
     user_id = state["user_id"]  # required: every query is scoped to one account
     resolved_meeting_id = state.get("meeting_id")
@@ -110,7 +130,6 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
     vec_str = "[" + ",".join(str(x) for x in query_vector) + "]" if has_vector else "[]"
 
     retrieved_chunks: list[dict[str, Any]] = []
-    widened = False
 
     if AsyncSessionLocal is not None:
         async with AsyncSessionLocal() as session:
@@ -133,15 +152,13 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
             if has_vector:
                 params["q_vec"] = vec_str
 
-            # Scope Filtering (kept apart so an inferred scope can be dropped again if it turns out to be wrong)
-            scope_sql: list[str] = []
+            # Scope Filtering
             if resolved_meeting_id:
-                scope_sql.append("AND (t.metadata->>'meeting_id' = :m_id OR t.meeting_id = :m_id)")
+                query_parts.append("AND (t.metadata->>'meeting_id' = :m_id OR t.meeting_id = :m_id)")
                 params["m_id"] = resolved_meeting_id
-            elif state.get("date_meeting_ids"):
-                scope_sql.append("AND t.meeting_id = ANY(:m_ids)")
-                params["m_ids"] = list(state["date_meeting_ids"])
-            query_parts.extend(scope_sql)
+            elif state.get("meeting_ids"):
+                query_parts.append("AND t.meeting_id = ANY(:m_ids)")
+                params["m_ids"] = list(state["meeting_ids"])
 
             if project_id:
                 query_parts.append("AND (t.metadata->>'project_id' = :p_id OR m.project_id = :p_id)")
@@ -179,26 +196,6 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
                 fallback_parts = [p for p in query_parts if not p.startswith("AND (t.metadata->>'speaker'") and not p.startswith("AND ((t.metadata->>'speaker'") and not p.startswith("AND (((t.metadata->>'speaker'")]
                 fallback_params = {k: v for k, v in params.items() if not k.startswith("spk_")}
                 rows = await run_query(fallback_parts, fallback_params)
-
-            # A meeting scope the system GUESSED (from a title, a date or wording in the question) is only a hint.
-            # If the same search over all of the account's meetings finds clearly better evidence, the guess was
-            # wrong: drop it instead of answering "not found" from the wrong meeting. A scope the user picked
-            # explicitly in the UI is never overridden.
-            widened = False
-            empty_scope = not rows and bool(scope_sql) and bool(state.get("meeting_scope_inferred"))
-            if scope_sql and state.get("meeting_scope_inferred") and (empty_scope or (has_vector and not state.get("time_scope"))):
-                wide_parts = [p for p in query_parts if p not in scope_sql]
-                wide_params = {k: v for k, v in params.items() if k not in ("m_id", "m_ids")}
-                wide_rows = await run_query(wide_parts, wide_params)
-                scoped_best = max((float(r[10] or 0.0) for r in rows), default=-1.0)
-                wide_best = max((float(r[10] or 0.0) for r in wide_rows), default=-1.0)
-                if (empty_scope and wide_rows) or wide_best > scoped_best + INFERRED_SCOPE_MARGIN:
-                    logger.info(
-                        f"[LANGGRAPH: VECTOR_RETRIEVAL] Inferred meeting scope dropped "
-                        f"(best similarity {scoped_best:.3f} inside it vs {wide_best:.3f} across all meetings)."
-                    )
-                    rows, widened = wide_rows, True
-                    resolved_meeting_id = None
 
             candidates: list[dict[str, Any]] = []
             for r in rows:
@@ -322,12 +319,4 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
         f"Scores: [{min(scores):.2f} - {max(scores):.2f}] | Latency: {retrieval_latency_ms:.2f}ms"
     )
 
-    result: dict[str, Any] = {"retrieved_chunks": retrieved_chunks}
-    if widened:
-        result.update(
-            meeting_id=None,
-            date_meeting_ids=None,
-            no_meeting_on_date=None,
-            reasoning=f"{state.get('reasoning', '')} | Guessed meeting scope dropped: better matches exist in other meetings",
-        )
-    return result
+    return {"retrieved_chunks": retrieved_chunks}

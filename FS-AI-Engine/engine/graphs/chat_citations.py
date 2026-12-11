@@ -4,7 +4,7 @@ FS-AI-Engine/graphs/chat_citations.py
 Citation packaging for the chat pipeline:
 - align_citations_with_answer: heuristic provenance alignment (used when the model reports no sources).
 - build_citations: meeting-level chips (no meeting selected) or turn-level snippets (meeting selected).
-- format_citations_node: Node 5 of the graph.
+- format_citations_node: aligns the excerpts with the answer and packages them.
 """
 
 from __future__ import annotations
@@ -13,12 +13,37 @@ import logging
 import re
 from typing import Any
 
-from .chat_query import ORGANIZATIONAL_COMMON_WORDS, ChatState, QueryIntent
+from .chat_query import ChatState
 
 logger = logging.getLogger("fs-ai-engine.chat_graph")
 
+# Common organizational roles, titles, departments, and generic system nouns.
+# In corporate meeting environments, these words denote roles/topics rather than unique individuals.
+# Single-token matching is strictly forbidden on these words to prevent query hijacking.
+ORGANIZATIONAL_COMMON_WORDS = {
+    # System and generic placeholder terms
+    "unknown", "speaker", "speakers", "system", "user", "users", "bot", "assistant",
+    "participant", "participants", "member", "members", "team", "teams", "guest", "guests",
+    "host", "hosts", "moderator", "scribe", "audience",
+    # Professional titles and organizational roles
+    "project", "projects", "manager", "managers", "management", "lead", "leads",
+    "head", "director", "directors", "officer", "officers", "vp", "president",
+    "engineer", "engineers", "engineering", "developer", "developers", "designer", "designers",
+    "architect", "architects", "analyst", "analysts", "consultant", "consultants",
+    "specialist", "specialists", "coordinator", "coordinators", "representative", "representatives",
+    "rep", "reps", "executive", "executives", "tester", "testers", "qa", "admin", "administrator",
+    "associate", "associates", "intern", "interns", "agent", "agents", "support",
+    # Organizational functions, departments & business domains
+    "product", "products", "security", "sales", "marketing", "finance", "legal",
+    "operations", "devops", "hr", "account", "accounts", "billing", "cloud",
+    # Entity nouns
+    "meeting", "meetings", "call", "calls", "session", "sessions", "standup",
+    "review", "discussion", "discussions", "sync", "topic", "topics", "agenda",
+    "transcript", "transcripts", "item", "items", "action", "actions"
+}
+
 # ============================================================================
-# Node 5: Format Citations Node (Provenance Aligned)
+# Citations (provenance aligned)
 # ============================================================================
 
 def align_citations_with_answer(retrieved_chunks: list[dict[str, Any]], answer: str) -> list[dict[str, Any]]:
@@ -147,14 +172,13 @@ def build_citations(
 
 async def format_citations_node(state: ChatState) -> dict[str, Any]:
     """
-    Node 5: Format Citations with Provenance Alignment & Parity Audit.
+    Format Citations with Provenance Alignment & Parity Audit.
     Aligns candidate turns with the synthesized answer, audits provenance parity to guarantee
     every discussed meeting receives a citation chip, then packages them compactly:
     per-turn snippets when a meeting is selected, one meeting + timestamp entry per meeting otherwise.
     """
     retrieved_chunks = state.get("retrieved_chunks", [])
     answer = state.get("answer", "")
-    query_intent = state.get("query_intent") or "content_qa"
     used = state.get("used_sources")
 
     if used is not None:
@@ -182,17 +206,14 @@ async def format_citations_node(state: ChatState) -> dict[str, Any]:
     titles = {m["id"]: m["title"] for m in state.get("available_meetings") or [] if m.get("id") and m.get("title")}
     citations = build_citations(aligned_chunks, meeting_scoped=bool(state.get("meeting_id")), titles=titles)
 
-    routing_mode = "LANGGRAPH_CATALOG" if query_intent == QueryIntent.CATALOG else "LANGGRAPH_RAG"
-
     logger.info(
         f"[LANGGRAPH: FORMAT_CITATIONS] Packaged {len(citations)} citations "
-        f"(aligned from {len(retrieved_chunks)} candidate chunks) | Mode: {routing_mode}"
+        f"(aligned from {len(retrieved_chunks)} candidate chunks)"
     )
 
     return {
         "citations": citations,
         "citations_count": len(citations),
         "provenance_verified": True,
-        "routing_mode": routing_mode,
     }
 

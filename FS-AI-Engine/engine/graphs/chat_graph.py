@@ -3,8 +3,7 @@ FS-AI-Engine/graphs/chat_graph.py
 =================================
 Compiled LangGraph StateGraph Orchestration for the Meeting Chatbot.
 
-Defines the graph topology, conditional branching edges, and asynchronous
-execution entrypoint for FastAPI engine routes.
+load_context -> understand -> (smalltalk | refuse | agent), and the execution entrypoints for the engine routes.
 """
 
 from __future__ import annotations
@@ -20,16 +19,12 @@ from langgraph.graph import END, START, StateGraph
 from langsmith import Client, traceable
 
 from ..core.config import settings
-from .chat_nodes import ChatState, fallback_node
-from .chat_query import QueryIntent
-from .chat_subgraphs import (
-    build_rag_subgraph,
-    build_records_subgraph,
-    build_understand_subgraph,
-    route_after_retrieval,
-)
+from ..prompts import REFUSALS
+from .chat_agent import agent_node
+from .chat_query import ChatState
+from .chat_understand import load_context_node, understand_node
 
-__all__ = ["build_chat_graph", "compiled_chat_graph", "route_after_filters", "route_after_retrieval", "run_chat_graph", "smalltalk_node"]
+__all__ = ["build_chat_graph", "compiled_chat_graph", "route_after_understanding", "run_chat_graph"]
 
 logger = logging.getLogger("fs-ai-engine.chat_graph")
 
@@ -50,7 +45,7 @@ _DEFAULT_SMALLTALK_REPLY = (
 
 
 async def smalltalk_node(state: ChatState) -> dict[str, Any]:
-    """Greetings and pleasantries get the reply the rewrite step left in `answer`: no retrieval, no citations."""
+    """Greetings and pleasantries get the reply the understanding step left in `answer`: no retrieval, no citations."""
     return {
         "answer": state.get("answer") or _DEFAULT_SMALLTALK_REPLY,
         "citations": [],
@@ -61,16 +56,25 @@ async def smalltalk_node(state: ChatState) -> dict[str, Any]:
     }
 
 
-def route_after_filters(state: ChatState) -> str:
-    """
-    Picks the answer pipeline. Catalog and attendance questions are answered from the relational records
-    ("records"), so the embedding and vector search are skipped for them; everything else goes through "rag".
-    """
-    if state.get("query_intent") == QueryIntent.SMALLTALK:
+async def refuse_node(state: ChatState) -> dict[str, Any]:
+    """Off-topic questions and injection attempts get a fixed reply: no search, no answer call."""
+    return {
+        "answer": REFUSALS[state["query_intent"]],
+        "citations": [],
+        "citations_count": 0,
+        "provenance_verified": False,
+        "routing_mode": "LANGGRAPH_REFUSED",
+        "reasoning": f"Not searched: {state['query_intent']}",
+    }
+
+
+def route_after_understanding(state: ChatState) -> str:
+    """Greetings and refused messages are answered directly; every real question goes to the agent."""
+    if state.get("query_intent") == "smalltalk":
         return "smalltalk"
-    if state.get("no_meeting_on_date"):
-        return "fallback"  # nothing was held on the requested date, so there is nothing to retrieve
-    return "records" if state.get("skip_retrieval") else "rag"
+    if state.get("query_intent") in REFUSALS:
+        return "refuse"
+    return "agent"
 
 
 # ============================================================================
@@ -81,19 +85,20 @@ def build_chat_graph() -> StateGraph:
     """Constructs and compiles the production LangGraph chat workflow."""
     workflow = StateGraph(ChatState)
 
-    workflow.add_node("understand", build_understand_subgraph())
+    workflow.add_node("load_context", load_context_node)
+    workflow.add_node("understand", understand_node)
     workflow.add_node("smalltalk", smalltalk_node)
-    workflow.add_node("fallback", fallback_node)
-    workflow.add_node("records", build_records_subgraph())
-    workflow.add_node("rag", build_rag_subgraph())
+    workflow.add_node("refuse", refuse_node)
+    workflow.add_node("agent", agent_node)
 
-    workflow.add_edge(START, "understand")
+    workflow.add_edge(START, "load_context")
+    workflow.add_edge("load_context", "understand")
     workflow.add_conditional_edges(
         "understand",
-        route_after_filters,
-        {"smalltalk": "smalltalk", "fallback": "fallback", "records": "records", "rag": "rag"},
+        route_after_understanding,
+        {name: name for name in ("smalltalk", "refuse", "agent")},
     )
-    for terminal in ("smalltalk", "fallback", "records", "rag"):
+    for terminal in ("smalltalk", "refuse", "agent"):
         workflow.add_edge(terminal, END)
 
     return workflow.compile()
@@ -133,11 +138,6 @@ _STATE_SUMMARIES = {
     "citations": _count("citations"),
     "query_embedding": lambda v: f"[{len(v)} dims]" if isinstance(v, list) else v,
     "retrieved_chunks": lambda v: _brief_chunks(v) if isinstance(v, list) else v,
-    "relevant_meetings": lambda v: (
-        [{k: m.get(k) for k in ("id", "title", "date") if isinstance(m, dict) and k in m} for m in v]
-        if isinstance(v, list)
-        else v
-    ),
 }
 
 
@@ -186,6 +186,7 @@ def _trace_outputs(outputs: Any) -> dict[str, Any]:
         "llm_model_used": state.get("llm_model_used"),
         "latency_ms": state.get("latency_ms"),
         "reasoning": state.get("reasoning"),
+        "agent_tools": state.get("agent_tools"),
     }
 
 
@@ -213,16 +214,15 @@ def _initial_state(
         "user_id": user_id,
         "project_id": project_id,
         "meeting_id": meeting_id,
-        "extracted_speaker": speaker,
+        "speaker": speaker,
         "history": history or [],
-        "query_embedding": [],
         "retrieved_chunks": [],
         "answer": "",
         "citations": [],
         "citations_count": 0,
         "provenance_verified": True,
         "reasoning": "",
-        "routing_mode": "LANGGRAPH_RAG",
+        "routing_mode": "LANGGRAPH_AGENT",
         "llm_model_used": getattr(settings, "LLM_MODEL_NAME", "gemini-2.5-flash"),
         "start_time": start_time,
     }
@@ -258,10 +258,6 @@ async def run_chat_graph(
     return _finish(final_state, initial_state["start_time"])
 
 
-# What the reader is told while the pipeline works, by the route the question took
-_PIPELINE_STATUS = {"records": "Looking up meeting records…", "rag": "Searching transcripts…"}
-
-
 @traceable(name="chat_query_stream", run_type="chain", process_inputs=_trace_inputs, process_outputs=_trace_outputs)
 async def stream_chat_graph(
     query: str,
@@ -274,8 +270,8 @@ async def stream_chat_graph(
     """
     Runs the same graph as run_chat_graph, reporting progress as it goes. Yields:
     - ("status", text): what the pipeline is doing now (once per phase);
-    - ("token", text): the next piece of the answer, as the LLM writes it (only questions answered by the LLM;
-      small talk and "nothing found" replies arrive in the final state only);
+    - ("token", text): the next piece of the answer, as the agent writes it (small talk and refusals arrive
+      in the final state only);
     - ("final", state): the complete final state, identical to run_chat_graph's result. Its `answer` is the
       canonical text (SOURCES line and excerpt markers removed) and may differ slightly from the streamed text.
     """
@@ -288,17 +284,17 @@ async def stream_chat_graph(
         initial_state,
         config={"configurable": {"stream_answer": True}},
         stream_mode=["custom", "values"],
-        subgraphs=True,  # custom events from the nested subgraphs only reach the caller with this on
+        subgraphs=True,
     ):
         if mode == "custom":
             if payload.get("type") == "token":
                 yield ("token", payload["text"])
-        elif not namespace:  # a state snapshot of the parent graph; the last one is the final state
+        elif not namespace:  # a state snapshot; the last one is the final state
             final_state = payload
-            if not announced and "skip_retrieval" in payload:  # the understand phase has finished
+            if not announced and "query_intent" in payload:  # the question has been understood
                 announced = True
-                if message := _PIPELINE_STATUS.get(route_after_filters(payload)):
-                    yield ("status", message)
+                if route_after_understanding(payload) == "agent":
+                    yield ("status", "Working on your question…")
 
     if final_state is None:
         raise RuntimeError("The chat graph finished without producing a state")

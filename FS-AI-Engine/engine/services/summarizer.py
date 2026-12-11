@@ -6,6 +6,7 @@ import httpx
 
 from ..core.config import Settings, get_settings
 from ..models.schemas import GroundedItem, Level3Summary, SpeakerTurn, TopicSegment
+from ..prompts import build_overview_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -96,19 +97,7 @@ class MeetingSummarizer:
         topics = "; ".join(seg.title for seg in segments) if segments else "not available"
         payload: dict[str, Any] = {
             "model": self.settings.llm_model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "You write concise, factual meeting overviews. Use only what the transcript says; never invent details.",
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        f"Meeting title: {title or 'Untitled'}\nTopics: {topics}\n\nTranscript:\n" + "\n".join(lines)
-                        + "\n\nWrite a 3-5 sentence overview of what was discussed and any outcomes. Plain text, no headings or bullets."
-                    ),
-                },
-            ],
+            "messages": build_overview_prompt(title=title or "Untitled", topics=topics, transcript="\n".join(lines)),
             "temperature": 0.2,
         }
         headers = {"Authorization": f"Bearer {self.settings.GEMINI_API_KEY}", "Content-Type": "application/json"}

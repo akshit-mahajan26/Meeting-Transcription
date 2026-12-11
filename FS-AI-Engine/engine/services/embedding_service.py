@@ -11,6 +11,15 @@ from ..core.config import Settings, settings
 logger = logging.getLogger(__name__)
 
 _semaphores: dict[str, asyncio.Semaphore] = {}
+_clients: dict[tuple, AsyncOpenAI] = {}
+
+
+def _client_for(api_key: str, base_url: str, max_retries: int, timeout: float) -> AsyncOpenAI:
+    """One client (and connection pool) per configuration for the whole process."""
+    key = (api_key, base_url, max_retries, timeout)
+    if key not in _clients:
+        _clients[key] = AsyncOpenAI(api_key=api_key, base_url=base_url, max_retries=max_retries, timeout=timeout)
+    return _clients[key]
 
 
 def _limit(purpose: str) -> asyncio.Semaphore:
@@ -52,11 +61,8 @@ class EmbeddingService:
         # Initialize AsyncOpenAI client targeting Gemini endpoint
         self.client: AsyncOpenAI | None = None
         if self.api_key and self.api_key.strip():
-            self.client = AsyncOpenAI(
-                api_key=self.api_key,
-                base_url=self.base_url,
-                max_retries=self.config.llm_max_retries,
-                timeout=self.config.llm_timeout_seconds,
+            self.client = _client_for(
+                self.api_key, self.base_url, self.config.llm_max_retries, self.config.llm_timeout_seconds
             )
 
     @traceable(

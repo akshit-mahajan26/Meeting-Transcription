@@ -129,6 +129,19 @@ class Settings(BaseSettings):
         default=60.0, gt=0, validation_alias=AliasChoices("LLM_TIMEOUT_SECONDS", "llm_timeout_seconds")
     )
 
+    # Understanding step (graphs/chat_understand.py): after this the message goes to the agent as written
+    understand_timeout_seconds: float = Field(
+        default=10.0, gt=0, validation_alias=AliasChoices("UNDERSTAND_TIMEOUT_SECONDS", "understand_timeout_seconds")
+    )
+
+    # Chat agent (graphs/chat_agent.py): limits for one question
+    agent_max_tool_calls: int = Field(
+        default=4, ge=1, validation_alias=AliasChoices("AGENT_MAX_TOOL_CALLS", "agent_max_tool_calls")
+    )
+    agent_timeout_seconds: float = Field(
+        default=30.0, gt=0, validation_alias=AliasChoices("AGENT_TIMEOUT_SECONDS", "agent_timeout_seconds")
+    )
+
     # Database connection pool (plan 23.6)
     db_pool_size: int = Field(default=10, ge=1, validation_alias=AliasChoices("DB_POOL_SIZE", "db_pool_size"))
     db_max_overflow: int = Field(default=10, ge=0, validation_alias=AliasChoices("DB_MAX_OVERFLOW", "db_max_overflow"))

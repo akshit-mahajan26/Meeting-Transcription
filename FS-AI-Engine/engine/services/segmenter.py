@@ -6,6 +6,7 @@ from collections import Counter
 
 from ..core.config import Settings, get_settings
 from ..models.schemas import SpeakerTurn, TopicSegment
+from ..prompts import build_topic_title_prompt
 from .llm_client import LLMClient, llm_client_instance
 
 logger = logging.getLogger(__name__)
@@ -232,22 +233,11 @@ class TopicSegmenter:
         Synthesize an understandable, executive-level 5-to-6 word topic heading summarizing the discussion.
         """
         sample_text = "\n".join([f"{t.speaker_name}: {t.text}" for t in turns])[:1000]
-        prompt = (
-            "You are an executive meeting analyst. Analyze the following meeting dialogue excerpt and generate an understandable, professional 5-to-6 word topic heading that describes what was discussed.\n\n"
-            "STRICT RULES:\n"
-            "1. Length: Exactly 5 to 6 words.\n"
-            "2. Quality: Must convey a clear, meaningful business or technical topic (e.g., "
-            "'Implementing Hybrid Search And Database Caching', 'Resolving Staging Contention And Timeout Errors', "
-            "'Reviewing Frontend UI Migration And Roadmap').\n"
-            "3. Format: Return ONLY the title itself. Do NOT include quotes, prefixes like 'Topic:', or generic suffixes like 'Discussion' or 'Chapter'.\n"
-            "4. Forbidden: NEVER use vague word lists like 'Word & Word & Word'.\n\n"
-            f"Meeting Excerpt:\n{sample_text}\n\n"
-            "Topic Heading:"
-        )
+        prompt = build_topic_title_prompt(excerpt=sample_text)
         try:
             raw_title = await asyncio.wait_for(
                 self.llm_client.generate_chat_completion(
-                    messages=[{"role": "user", "content": prompt}],
+                    messages=prompt,
                     model=self.llm_model,
                     max_tokens=30,
                     temperature=0.2,
