@@ -1,6 +1,6 @@
-import asyncio
+import logging
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from ..core.config import Settings, get_settings
@@ -9,20 +9,16 @@ from ..models.schemas import (
     NormalizationResult,
     RawTranscriptPayload,
 )
-from ..services.embedding_service import EmbeddingService
+from ..services.embedding_service import EmbeddingService, EmbeddingServiceError
 from ..services.normalizer import SpeakerNormalizer
+from ..services.pipeline_service import run_pipeline
 from ..services.segmenter import TopicSegmenter
 from ..services.signal_tagger import SignalTagger
 from ..services.summarizer import MeetingSummarizer
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/transcript", tags=["transcript"])
-
-
-def _has_native_summary(summary: dict | str | None) -> bool:
-    """True if Fireflies supplied a usable summary (the backend stores that instead of the engine's overview)."""
-    if isinstance(summary, dict):
-        return any(str(summary.get(k) or "").strip() for k in ("overview", "shorthand_bullet", "bullet_gist", "gist"))
-    return bool(isinstance(summary, str) and summary.strip())
 
 
 # ==============================================================================
@@ -98,76 +94,23 @@ async def process_full_pipeline(
     summarizer: MeetingSummarizer = Depends(get_meeting_summarizer),
     embedding_service: EmbeddingService = Depends(get_embedding_service),
 ) -> HierarchicalPipelineResult:
-    """
-    Orchestrator route for Hierarchical Intelligence Pipeline:
-    1. Normalizes raw sentences into Level 1 turns (mtg_<id>_turn_<NNN>).
-    2. Tags Level 1 signals (questions, commitments, blockers).
-    3. Generates 1536-dimensional vector embeddings for all Level 1 turns.
-    4. Segments contiguous turns into Level 2 topic segments (mtg_<id>_seg_<NN>).
-    5. Extracts Level 3 grounded intelligence summary (mtg_<id>_sum).
-    """
-    # 1. Level 1 Normalization
-    norm_result = normalizer.normalize(payload)
-
-    # 2. Level 1 Signal Tagging
-    tagged_turns = tagger.tag_turns(norm_result.turns)
-
-    # 3 & 4. Concurrent Level 1 Embedding Generation & Level 2 Topic Segmentation
-    async def _embed_turns():
-        if not tagged_turns:
-            return
-        def _fmt_ts(sec: float) -> str:
-            s = max(0, round(float(sec or 0.0)))
-            return f"{s // 3600:02d}:{(s % 3600) // 60:02d}:{s % 60:02d}"
-
-        turn_texts = [
-            f"[{_fmt_ts(t.start_time)}] {t.speaker_name}: {t.text}"
-            for t in tagged_turns
-        ]
-        try:
-            vectors = await embedding_service.generate_embeddings(turn_texts)
-            for idx, vec in enumerate(vectors):
-                if idx < len(tagged_turns):
-                    tagged_turns[idx].embedding = vec
-        except Exception as exc:
-            import logging
-            logging.getLogger(__name__).error(f"Failed to generate embeddings in process_full_pipeline: {exc}")
-
-    _, segments = await asyncio.gather(
-        _embed_turns(),
-        segmenter.segment_transcript_async(
-            meeting_id=payload.meeting_id,
-            turns=tagged_turns,
-        ),
-    )
-
-    # 5. Level 3 Meeting Intelligence Extraction (blocking HTTP call: run it in a thread so the event loop stays free)
-    summary = await asyncio.to_thread(
-        summarizer.generate_intelligence,
-        meeting_id=payload.meeting_id,
-        turns=tagged_turns,
-        segments=segments,
-        title=payload.title,
-        write_overview=not _has_native_summary(payload.summary),
-    )
-
-    stats = {
-        "raw_sentences_count": len(payload.sentences),
-        "level1_turns_count": len(tagged_turns),
-        "level2_segments_count": len(segments),
-        "decisions_count": len(summary.decisions),
-        "commitments_count": len(summary.commitments),
-        "blockers_count": len(summary.blockers),
-    }
-
-    return HierarchicalPipelineResult(
-        meeting_id=payload.meeting_id,
-        title=payload.title,
-        level1_turns=tagged_turns,
-        level2_segments=segments,
-        level3_summary=summary,
-        stats=stats,
-    )
+    """Thin handler: the steps are in services/pipeline_service.py."""
+    try:
+        return await run_pipeline(
+            payload,
+            normalizer=normalizer,
+            tagger=tagger,
+            segmenter=segmenter,
+            summarizer=summarizer,
+            embedding_service=embedding_service,
+        )
+    except EmbeddingServiceError as exc:
+        # FS-backend reads `code` to record the failure as an embedding failure
+        logger.error(f"Embedding failed for meeting '{payload.meeting_id}': {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"code": "embedding_failed", "message": "Creating embeddings failed."},
+        ) from exc
 
 
 class EmbedTextsRequest(BaseModel):
@@ -191,5 +134,5 @@ async def embed_texts_endpoint(
     embedding_service: EmbeddingService = Depends(get_embedding_service),
 ) -> EmbedTextsResponse:
     vectors = await embedding_service.generate_embeddings(request.texts)
-    dims = len(vectors[0]) if vectors else 1536
+    dims = len(vectors[0]) if vectors else embedding_service.dimensions
     return EmbedTextsResponse(embeddings=vectors, dimensions=dims)

@@ -126,7 +126,7 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
     meaningful_keywords = [w for w in tokens if len(w) > 2 and w not in MEETING_STOP_WORDS]
     query_tokens_set = set(meaningful_keywords)
 
-    has_vector = bool(query_vector and len(query_vector) == 1536)
+    has_vector = bool(query_vector and len(query_vector) == get_settings().embedding_dimensions)
     vec_str = "[" + ",".join(str(x) for x in query_vector) + "]" if has_vector else "[]"
 
     retrieved_chunks: list[dict[str, Any]] = []

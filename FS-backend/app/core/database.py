@@ -35,6 +35,9 @@ from .config import get_settings
 
 settings = get_settings()
 
+# Size of a turn embedding. Changing it needs a migration, and the engine's EMBEDDING_DIMENSIONS must match.
+EMBEDDING_DIM = 1536
+
 
 def utc_now():
     return datetime.now(UTC)
@@ -178,7 +181,7 @@ class SpeakerTurnModel(Base):
     is_commitment = Column(Boolean, default=False, nullable=True)
     is_blocker = Column(Boolean, default=False, nullable=True)
     _sentence_indices = Column("sentence_indices", Text, default="[]", nullable=False)
-    embedding = Column(Vector(1536), nullable=True) if Vector is not None else Column(Text, nullable=True)
+    embedding = Column(Vector(EMBEDDING_DIM), nullable=True) if Vector is not None else Column(Text, nullable=True)
     meta_data = Column("metadata", JSONB, nullable=True, default=dict)
     tsv = Column(
         TSVECTOR,

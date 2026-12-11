@@ -89,6 +89,23 @@ def _engine_payload(request: QueryRequest, user: UserModel, db: Session) -> dict
     }
 
 
+def _engine_unreachable_error(exc: Exception, target: str) -> HTTPException:
+    """The error to return to the client when the engine could not be called or its answer could not be used."""
+    if isinstance(exc, httpx.ConnectError):
+        logger.error(f"[API Gateway] Connection Refused: Could not reach FS-AI-Engine at {target}")
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"FS-AI-Engine unavailable at {target}. Verify AI_ENGINE_URL environment variable.",
+        )
+    if isinstance(exc, httpx.TimeoutException):
+        logger.error("[API Gateway] Request timed out while waiting for FS-AI-Engine response")
+        return HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="AI Engine query processing timed out.")
+    logger.error(f"[API Gateway] Unexpected proxy error: {exc}", exc_info=exc)
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Gateway proxy error. See the backend logs for details."
+    )
+
+
 def _engine_headers() -> dict[str, str]:
     return {"Content-Type": "application/json", "X-Internal-Api-Key": settings.engine_api_key}
 
@@ -141,26 +158,10 @@ async def proxy_query_endpoint(
             return QueryResponse(**resp.json())
         raise _engine_http_error(resp)
 
-    except httpx.ConnectError as err:
-        logger.error(f"[API Gateway] Connection Refused: Could not reach FS-AI-Engine at {target_endpoint}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"FS-AI-Engine unavailable at {target_endpoint}. Verify AI_ENGINE_URL environment variable."
-        ) from err
-    except httpx.TimeoutException as err:
-        logger.error("[API Gateway] Request timed out while waiting for FS-AI-Engine response")
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="AI Engine query processing timed out."
-        ) from err
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error(f"[API Gateway] Unexpected proxy error: {exc}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Gateway proxy error. See the backend logs for details."
-        ) from exc
+        raise _engine_unreachable_error(exc, target_endpoint) from exc
 
 
 def _sse_error(message: str) -> bytes:
@@ -199,28 +200,12 @@ async def proxy_query_stream_endpoint(
             finally:
                 await upstream.aclose()
             raise _engine_http_error(upstream)
-    except httpx.ConnectError as err:
-        await client.aclose()
-        logger.error(f"[API Gateway] Connection Refused: Could not reach FS-AI-Engine at {target_endpoint}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"FS-AI-Engine unavailable at {target_endpoint}. Verify AI_ENGINE_URL environment variable.",
-        ) from err
-    except httpx.TimeoutException as err:
-        await client.aclose()
-        logger.error("[API Gateway] Request timed out while waiting for FS-AI-Engine response")
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="AI Engine query processing timed out."
-        ) from err
     except HTTPException:
         await client.aclose()
         raise
     except Exception as exc:
         await client.aclose()
-        logger.error(f"[API Gateway] Unexpected proxy error: {exc}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Gateway proxy error. See the backend logs for details."
-        ) from exc
+        raise _engine_unreachable_error(exc, target_endpoint) from exc
 
     async def relay():
         try:
