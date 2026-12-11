@@ -18,9 +18,8 @@ class ChatState(TypedDict, total=False):
     speaker: str | None
     history: list[dict[str, str]]  # recent conversation turns, oldest first
     # the account's records
-    available_meetings: list[dict[str, Any]] | None
+    available_meetings: list[dict[str, Any]] | None  # only those the tools returned, for citations
     available_projects: list[dict[str, Any]] | None
-    available_speakers: list[str] | None
     # understanding
     query_intent: str  # question, smalltalk, off_topic or injection
     needs: str  # what is required to answer

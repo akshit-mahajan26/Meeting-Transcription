@@ -2,7 +2,7 @@
 FS-AI-Engine/graphs/chat_understand.py
 ======================================
 The two steps before the agent:
-- load_context_node: the account's meetings, projects and speakers.
+- load_context_node: the account's project names.
 - understand_node: one LLM call that makes the question clear and complete, states what is needed to answer it,
   and separates greetings, off-topic messages and injection attempts from real questions.
 """
@@ -23,7 +23,7 @@ from ..core.database import AsyncSessionLocal
 from ..prompts import UNDERSTAND_SCHEMA, build_understand_prompt
 from ..services.llm_client import get_llm_client
 from .chat_query import ChatState
-from .chat_records import _MEETINGS_SQL, _unscope_proj, format_meeting_date
+from .chat_records import _unscope_proj
 
 logger = logging.getLogger("fs-ai-engine.chat_graph")
 
@@ -37,77 +37,20 @@ def _fp(text: str) -> str:
 
 async def load_context_node(state: ChatState) -> dict[str, Any]:
     """
-    Loads the account's meetings, projects and speakers from PostgreSQL.
+    Loads the account's project names. Meetings and speakers are not loaded here: each tool queries what it needs.
     """
     user_id = state["user_id"]  # required: every query is scoped to one account
-    project_id = state.get("project_id")
-    available_meetings: list[dict[str, Any]] = []
-    available_projects: list[dict[str, Any]] = []
-    available_speakers: list[str] = []
-
     if AsyncSessionLocal is None:
-        # Without a database, whatever lists the caller put in the state are used as given
-        return {
-            "available_meetings": state.get("available_meetings") or [],
-            "available_projects": state.get("available_projects") or [],
-            "available_speakers": state.get("available_speakers") or [],
-        }
+        return {"available_projects": state.get("available_projects") or []}
 
     async with AsyncSessionLocal() as session:
-        sql, params = (
-            (_MEETINGS_SQL + " AND m.project_id = :p_id", {"u_id": user_id, "p_id": project_id})
-            if project_id
-            else (_MEETINGS_SQL, {"u_id": user_id})
+        rows = await session.execute(
+            text("SELECT id, name, status FROM projects WHERE user_id = :u_id"), {"u_id": user_id}
         )
-        m_res = await session.execute(text(sql), params)
-        meetings_db = m_res.fetchall()
-        available_meetings = [
-            {
-                "id": m[0], "title": (m[1] or m[0]).strip(), "project_id": _unscope_proj(m[2]),
-                "date": format_meeting_date(m[3]), "turns": int(m[4]) if len(m) > 4 and m[4] is not None else None,
-                "minutes": float(m[5]) if len(m) > 5 and m[5] else None,
-            }
-            for m in meetings_db
-        ]
-
-        try:
-            async with session.begin_nested():
-                p_res = await session.execute(
-                    text("SELECT id, name, status FROM projects WHERE user_id = :u_id"), {"u_id": user_id}
-                )
-                available_projects = [
-                    {"id": r[0], "name": (r[1] or _unscope_proj(r[0]) or r[0]).strip(), "status": (r[2] or "ACTIVE")}
-                    for r in p_res.fetchall()
-                ]
-        except Exception as e:
-            logger.warning(f"[LANGGRAPH: LOAD_CONTEXT] Could not query projects table: {e}")
-
-        if not available_projects:
-            try:
-                async with session.begin_nested():
-                    m_p_res = await session.execute(
-                        text("SELECT DISTINCT project_id FROM meetings WHERE user_id = :u_id AND project_id IS NOT NULL AND status = 'PROCESSED'"),
-                        {"u_id": user_id},
-                    )
-                    available_projects = [
-                        {"id": r[0], "name": f"Project {_unscope_proj(r[0]) or r[0]}", "status": "ACTIVE"}
-                        for r in m_p_res.fetchall()
-                    ]
-            except Exception:
-                pass
-
-        # Dynamic Speaker List from database records
-        spk_res = await session.execute(
-            text("SELECT DISTINCT COALESCE(metadata->>'speaker', speaker_name) FROM speaker_turns WHERE user_id = :u_id AND (speaker_name IS NOT NULL OR metadata->>'speaker' IS NOT NULL)"),
-            {"u_id": user_id},
-        )
-        available_speakers = [r[0] for r in spk_res.fetchall() if r[0]]
-
-    return {
-        "available_meetings": available_meetings,
-        "available_projects": available_projects,
-        "available_speakers": available_speakers,
-    }
+        return {"available_projects": [
+            {"id": r[0], "name": (r[1] or _unscope_proj(r[0]) or r[0]).strip(), "status": (r[2] or "ACTIVE")}
+            for r in rows.fetchall()
+        ]}
 
 
 async def understand_node(state: ChatState) -> dict[str, Any]:
@@ -121,7 +64,6 @@ async def understand_node(state: ChatState) -> dict[str, Any]:
         call = get_llm_client().generate_chat_completion(
             messages=build_understand_prompt(
                 today=f"{datetime.now(UTC):%Y-%m-%d (%A)}",
-                speakers=state.get("available_speakers") or [],
                 projects=[p.get("name") or p["id"] for p in state.get("available_projects") or []],
                 conversation=conversation,
                 query=query,

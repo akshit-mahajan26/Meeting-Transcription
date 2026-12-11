@@ -131,9 +131,7 @@ def _count(label: str):
 
 
 _STATE_SUMMARIES = {
-    "available_meetings": _count("meetings"),
     "available_projects": _count("projects"),
-    "available_speakers": _count("speakers"),
     "history": _count("turns"),
     "citations": _count("citations"),
     "query_embedding": lambda v: f"[{len(v)} dims]" if isinstance(v, list) else v,

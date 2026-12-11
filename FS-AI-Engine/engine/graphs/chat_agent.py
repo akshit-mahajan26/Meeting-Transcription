@@ -94,7 +94,7 @@ async def agent_node(state: ChatState, config: Optional[RunnableConfig] = None) 
         needs=state.get("needs") or "",
         response_depth=state.get("response_depth") or "concise",
         history=_history(state),
-        one_meeting=toolbox.meetings[0]["title"] if state.get("meeting_id") and toolbox.meetings else None,
+        one_meeting=await toolbox.selected_title(),
         speaker=state.get("speaker"),
     )
     write = get_stream_writer() if (config or {}).get("configurable", {}).get("stream_answer") else None
