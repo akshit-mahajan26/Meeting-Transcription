@@ -4,7 +4,7 @@ import logging
 import math
 
 from langsmith import traceable
-from openai import AsyncOpenAI, OpenAIError
+from openai import AsyncOpenAI, BadRequestError, RateLimitError
 
 from ..core.config import Settings, settings
 
@@ -35,6 +35,10 @@ def _limit(purpose: str) -> asyncio.Semaphore:
 
 class EmbeddingServiceError(Exception):
     """Custom exception raised when embedding generation fails."""
+
+
+class EmbeddingRateLimitError(EmbeddingServiceError):
+    """The provider still refused for rate or quota reasons after the client's own retries."""
 
 
 class EmbeddingService:
@@ -114,7 +118,7 @@ class EmbeddingService:
                         }
                         try:
                             resp = await self.client.embeddings.create(**kwargs)
-                        except Exception:
+                        except BadRequestError:
                             # Retry without dimensions parameter if rejected by certain endpoints
                             kwargs.pop("dimensions", None)
                             resp = await self.client.embeddings.create(**kwargs)
@@ -138,10 +142,11 @@ class EmbeddingService:
                             all_embeddings[idx] = emb + [0.0] * (self.dimensions - len(emb))
 
                 return all_embeddings
-            except (OpenAIError, Exception) as exc:
+            except Exception as exc:
                 # Never substitute fake vectors for a real provider failure: they would be stored as genuine embeddings
-                logger.error(f"Gemini embedding generation failed: {exc}")
-                raise EmbeddingServiceError(f"Embedding provider failed: {exc}") from exc
+                logger.error(f"Gemini embedding generation failed (status {getattr(exc, 'status_code', None)}): {exc}")
+                error = EmbeddingRateLimitError if isinstance(exc, RateLimitError) else EmbeddingServiceError
+                raise error(f"Embedding provider failed: {exc}") from exc
 
         # Deterministic vector generation when API key is not supplied (test / offline mode)
         logger.debug(

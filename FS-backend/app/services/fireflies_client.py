@@ -230,7 +230,7 @@ class FirefliesClient:
         timeout: float = 45.0,
     ):
         self.settings = settings or get_settings()
-        self.api_key = api_key or self.settings.fireflies_api_key
+        self.api_key = api_key  # always the account's own key: never fall back to one of the server's
         self.api_url = api_url or self.settings.fireflies_api_url
         self.timeout = timeout
 
@@ -243,7 +243,7 @@ class FirefliesClient:
     ) -> dict[str, Any]:
         """Executes a GraphQL query or mutation with exponential backoff retries."""
         if not self.api_key or not self.api_key.strip():
-            raise FirefliesAPIError("FIREFLIES_API_KEY is not configured in backend.", status_code=401)
+            raise FirefliesAPIError("No Fireflies API key was given.", status_code=401)
 
         headers = {
             "Authorization": f"Bearer {self.api_key.strip()}",
@@ -387,8 +387,3 @@ class FirefliesClient:
         upload_res = data.get("uploadAudio") or {}
         logger.info(f"Audio upload mutation result: {upload_res}")
         return upload_res
-
-fireflies_client = FirefliesClient()
-
-def get_fireflies_client() -> FirefliesClient:
-    return fireflies_client

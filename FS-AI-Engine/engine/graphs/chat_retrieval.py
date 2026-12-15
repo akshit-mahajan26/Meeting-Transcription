@@ -62,15 +62,6 @@ def _name_tokens_in(speaker_lower: str, target: str) -> bool:
     return any(tok.lower() in speaker_lower for tok in target.split() if len(tok) >= 3)
 
 
-def _top_up(selected: list[dict[str, Any]], candidates: list[dict[str, Any]], limit: int) -> None:
-    """Appends not-yet-selected candidates, in order, until `limit` chunks are selected."""
-    for c in candidates:
-        if len(selected) >= limit:
-            break
-        if c not in selected:
-            selected.append(c)
-
-
 # ============================================================================
 # Node 2: Embed Query Node
 # ============================================================================
@@ -144,7 +135,8 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
                 "FROM speaker_turns t ",
                 "LEFT JOIN meetings m ON t.meeting_id = m.id ",
                 "LEFT JOIN meeting_topics top ON t.topic_id = top.id ",
-                "WHERE t.user_id = :u_id"
+                "WHERE t.user_id = :u_id",
+                "AND m.status = 'PROCESSED'",
             ]
             params: dict[str, Any] = {
                 "u_id": user_id,
@@ -203,8 +195,9 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
                     r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10]
                 )
                 txt_raw = (txt or "").strip()
-                # Downweight non-substantive conversational fillers (< 15 chars monosyllables)
-                is_filler = len(txt_raw) < 15 and bool(re.match(r"^(?:ah|ok|okay|yes|no|yeah|right|correct|hello|hi|bye|thanks)[\.\,\s]*$", txt_raw.lower()))
+                # Conversational fillers (< 15 chars monosyllables) answer nothing and would only take a place
+                if len(txt_raw) < 15 and re.match(r"^(?:ah|ok|okay|yes|no|yeah|right|correct|hello|hi|bye|thanks)[\.\,\s]*$", txt_raw.lower()):
+                    continue
 
                 enriched_chunk = enrich_chunk_text(spk, ts_str, txt_raw)
                 enriched_lower = enriched_chunk.lower()
@@ -215,9 +208,6 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
 
                 if resolved_speakers and any(_name_tokens_in((spk or "").lower(), s) for s in resolved_speakers):
                     score += 3.5
-
-                if is_filler:
-                    score -= 2.0
 
                 candidates.append({
                     "turn_id": t_id or f"{m_id}_turn",
@@ -232,85 +222,9 @@ async def vector_retrieval_node(state: ChatState) -> dict[str, Any]:
                     "similarity_score": round(score, 4),
                 })
 
-            # Check distinct meetings represented in candidates
-            distinct_meetings: dict[str, list[dict[str, Any]]] = {}
-            for c in candidates:
-                m_id = c.get("meeting_id")
-                if m_id:
-                    distinct_meetings.setdefault(m_id, []).append(c)
-
-            # Stratified & Speaker-Diverse Retrieval
-            if len(distinct_meetings) > 1 and not resolved_meeting_id:
-                selected_chunks: list[dict[str, Any]] = []
-                num_meetings = len(distinct_meetings)
-                max_total_chunks = min(30, max(12, num_meetings * 4))
-
-                # Pass 1: Speaker-diverse selection from each meeting
-                for m_chunks in distinct_meetings.values():
-                    m_chunks.sort(key=lambda x: x["similarity_score"], reverse=True)
-                    seen_spks_in_mtg = set()
-                    for chunk in m_chunks:
-                        spk = chunk.get("speaker")
-                        if spk not in seen_spks_in_mtg:
-                            seen_spks_in_mtg.add(spk)
-                            selected_chunks.append(chunk)
-                            if len(seen_spks_in_mtg) >= 2 or len(selected_chunks) >= max_total_chunks:
-                                break
-
-                # Pass 2: Ensure distinct speakers in top candidates are represented
-                represented_speakers = {c["speaker"] for c in selected_chunks}
-                for c in candidates:
-                    if len(selected_chunks) >= max_total_chunks:
-                        break
-                    spk = c.get("speaker")
-                    if spk and spk != "Unknown" and spk not in represented_speakers:
-                        selected_chunks.append(c)
-                        represented_speakers.add(spk)
-
-                # Pass 3: Balanced Round-Robin across meetings
-                for round_idx in range(3):
-                    for m_chunks in distinct_meetings.values():
-                        if len(selected_chunks) >= max_total_chunks:
-                            break
-                        if round_idx < len(m_chunks):
-                            chunk = m_chunks[round_idx]
-                            if chunk not in selected_chunks:
-                                selected_chunks.append(chunk)
-
-                selected_chunks.sort(key=lambda x: (x.get("meeting_id", ""), x.get("start_time", 0.0)))
-                retrieved_chunks = selected_chunks
-            elif len(resolved_speakers) > 1:
-                by_speaker: dict[str, list[dict[str, Any]]] = {}
-                for c in candidates:
-                    c_spk = c["speaker"].lower()
-                    matched_key = "other"
-                    for req_s in resolved_speakers:
-                        if _name_tokens_in(c_spk, req_s):
-                            matched_key = req_s
-                            break
-                    by_speaker.setdefault(matched_key, []).append(c)
-
-                selected_chunks = []
-                per_spk_limit = max(2, 6 // len(resolved_speakers))
-                for req_s in resolved_speakers:
-                    spk_turns = by_speaker.get(req_s, [])
-                    selected_chunks.extend(spk_turns[:per_spk_limit])
-
-                _top_up(selected_chunks, candidates, 6)
-
-                selected_chunks.sort(key=lambda x: x["start_time"])
-                retrieved_chunks = selected_chunks
-            else:
-                by_spk: dict[str, list[dict[str, Any]]] = {}
-                for c in candidates:
-                    by_spk.setdefault(c["speaker"], []).append(c)
-                selected_chunks = []
-                for spk_turns in by_spk.values():
-                    spk_turns.sort(key=lambda x: x["similarity_score"], reverse=True)
-                    selected_chunks.append(spk_turns[0])
-                _top_up(selected_chunks, candidates, 12)
-                selected_chunks.sort(key=lambda x: x["start_time"])
-                retrieved_chunks = selected_chunks
+            # The best turns by score (equal scores keep the vector order), shown to the model in meeting and time order
+            candidates.sort(key=lambda c: c["similarity_score"], reverse=True)
+            retrieved_chunks = sorted(candidates[: get_settings().retrieval_top_k], key=lambda c: (c["meeting_id"], c["start_time"]))
 
     retrieval_latency_ms = (time.time() - retrieval_start) * 1000
     scores = [c["similarity_score"] for c in retrieved_chunks] if retrieved_chunks else [0.0]

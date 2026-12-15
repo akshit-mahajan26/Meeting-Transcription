@@ -80,7 +80,7 @@ class BackendPipelineOrchestrator:
         """Full ingestion: idempotency check, AI Engine dispatch, embeddings, atomic 4-tier persistence."""
 
         meeting_id = str(transcript_dict.get("id"))
-        title = custom_title or transcript_dict.get("title") or f"Meeting {meeting_id}"
+        title = (custom_title or transcript_dict.get("title") or f"Meeting {meeting_id}")[:255]  # meetings.title is 255 characters
         date_str = transcript_dict.get("date")
         duration = float(transcript_dict.get("duration") or 0.0)
         sentences = transcript_dict.get("sentences", []) or []

@@ -1,7 +1,13 @@
+import os
 import sys
 from pathlib import Path
 
+import dotenv
 import pytest
+
+# Tests upload no traces: the engine loads .env with override=True, which would turn tracing back on
+dotenv.load_dotenv = lambda *args, **kwargs: False
+os.environ["LANGSMITH_TRACING"] = "false"
 
 # Add FS-AI-Engine and workspace root to sys.path so engine and app are always importable
 AI_ENGINE_DIR = Path(__file__).resolve().parent

@@ -9,7 +9,7 @@ from ..models.schemas import (
     NormalizationResult,
     RawTranscriptPayload,
 )
-from ..services.embedding_service import EmbeddingService, EmbeddingServiceError
+from ..services.embedding_service import EmbeddingRateLimitError, EmbeddingService, EmbeddingServiceError
 from ..services.normalizer import SpeakerNormalizer
 from ..services.pipeline_service import run_pipeline
 from ..services.segmenter import TopicSegmenter
@@ -107,9 +107,10 @@ async def process_full_pipeline(
     except EmbeddingServiceError as exc:
         # FS-backend reads `code` to record the failure as an embedding failure
         logger.error(f"Embedding failed for meeting '{payload.meeting_id}': {exc}")
+        code = "embedding_rate_limited" if isinstance(exc, EmbeddingRateLimitError) else "embedding_failed"
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail={"code": "embedding_failed", "message": "Creating embeddings failed."},
+            detail={"code": code, "message": "Creating embeddings failed."},
         ) from exc
 
 

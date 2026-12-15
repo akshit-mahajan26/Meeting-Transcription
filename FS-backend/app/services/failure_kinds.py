@@ -51,6 +51,13 @@ _KINDS = (
 )
 KINDS: dict[str, FailureKind] = {k.key: k for k in _KINDS}
 
+# Causes on the Fireflies side or in the account's link to it. A sync that has just listed the account proves the link
+# works again, so it queues these meetings again. Any other failed meeting is left to the hourly retry or the Retry button:
+# a sync cannot tell that its cause has gone, and queuing it again would only repeat the failure and its cost.
+CONNECTION_KINDS = frozenset({
+    "key_rejected", "disconnected", "key_unreadable", "fireflies_account", "fireflies_unavailable", "rate_limited",
+})
+
 RETRIES_STOPPED_STEP = "Press Retry, or delete it."
 
 

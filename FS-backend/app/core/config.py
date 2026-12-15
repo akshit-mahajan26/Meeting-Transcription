@@ -37,11 +37,7 @@ class Settings(BaseSettings):
         description="PostgreSQL database connection string (must be provided via environment or .env)",
     )
 
-    # Fireflies API Credentials
-    fireflies_api_key: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("FIREFLIES_API_KEY", "fireflies_api_key"),
-    )
+    # Fireflies API (each account links its own key; there is no server key)
     fireflies_api_url: str = Field(
         default="https://api.fireflies.ai/graphql",
         validation_alias=AliasChoices("FIREFLIES_API_URL", "fireflies_api_url"),
@@ -185,10 +181,6 @@ class Settings(BaseSettings):
                 f"({self.access_token_expire_minutes}), got {idle}"
             )
         return self
-
-    @property
-    def FIREFLIES_API_KEY(self) -> str | None:
-        return self.fireflies_api_key
 
     @property
     def FIREFLIES_API_URL(self) -> str:

@@ -104,11 +104,11 @@ def _process_transcript(
             meeting.status == "PROCESSED" and meeting.content_hash == content_hash
         ):
             outcome = "unchanged"
-        elif (
-            meeting.status == "FAILED" and meeting.content_hash == content_hash
-            and (k := failure_kinds.kind(meeting.failure_kind)) is not None and not k.retryable
+        elif meeting.status == "FAILED" and not (
+            meeting.failure_kind in failure_kinds.CONNECTION_KINDS
+            or (meeting.failure_kind == "no_transcript" and meeting.content_hash != content_hash)  # a transcript appeared
         ):
-            outcome = "unchanged"  # a permanent failure whose content did not change is not queued again
+            outcome = "unchanged"  # the link to Fireflies was not the cause: the hourly retry or the Retry button decides
         else:
             meeting.ingest_requested_at = now
             outcome = "new_or_updated"

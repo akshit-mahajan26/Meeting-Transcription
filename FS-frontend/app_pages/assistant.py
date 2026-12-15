@@ -5,7 +5,7 @@ from __future__ import annotations
 import streamlit as st
 from config import frontend_config
 from services.api_client import api_client
-from ui.components import hero, render_assistant_message
+from ui.components import hero, no_images, render_assistant_message
 from ui.scope import Scope, render_scope_panel
 from ui.state import known_projects, load_meetings
 
@@ -68,7 +68,7 @@ def _ask_streaming(question: str, scope: Scope, chat_history: list[dict[str, str
                 if waiting:
                     status.empty()
                     waiting = False
-                yield event["text"]
+                yield no_images(event["text"])
             elif kind == "final":
                 final.update(event["data"])
             else:

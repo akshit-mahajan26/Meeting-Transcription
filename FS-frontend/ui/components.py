@@ -159,8 +159,17 @@ def _inject_popover_script() -> None:
     st.iframe(js, height=1)
 
 
+def no_images(markdown: str) -> str:
+    """
+    Markdown that cannot load anything by itself, for text that comes from transcripts or the model: an image
+    address can carry meeting data to another server. A zero-width space after every "!" breaks the image syntax
+    (also when a streamed answer splits it between two pieces), leaving a link that is only followed if clicked.
+    """
+    return markdown.replace("!", "!\u200b")
+
+
 def render_assistant_message(msg: dict[str, Any]) -> None:
-    st.markdown(msg.get("content", ""))
+    st.markdown(no_images(msg.get("content", "")))
     render_citations(msg.get("citations") or [])
 
 

@@ -96,7 +96,7 @@ The values that matter most:
 | `GEMINI_API_KEY` | engine | LLM and embeddings. Required when `AI_ENGINE_ENV=production`; without it in development, answers fail and embeddings are placeholder vectors |
 | `AI_ENGINE_URL` | backend | Default `http://localhost:8001` |
 | `FASTAPI_BACKEND_URL` | frontend | Default `http://localhost:8000` |
-| `ALLOW_SIGNUP` | backend | Set to `false` to disable new account registration |
+| `ALLOW_SIGNUP` | backend | Set to `false` to disable new account registration. `docker-compose.yml` sets it to `false` unless you set `ALLOW_SIGNUP=true` when starting the stack |
 
 ### 3. Install dependencies (first time only)
 

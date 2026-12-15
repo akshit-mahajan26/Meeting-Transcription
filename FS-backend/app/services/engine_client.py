@@ -67,9 +67,12 @@ async def process_transcript(
                     f"FS-AI-Engine rejected payload (HTTP {resp.status_code}): {resp.text}", kind="engine_rejected"
                 )
             problem = f"HTTP {resp.status_code}"
+            code = _error_code(resp)
+            if code == "embedding_rate_limited":  # running the whole pipeline again now would only use more quota
+                raise PipelineOrchestratorError("The embedding provider rate limit was reached.", kind="embedding_failed")
             failure = PipelineOrchestratorError(
                 f"FS-AI-Engine returned {problem} on all {max_retries} attempts.",
-                kind="embedding_failed" if _error_code(resp) == "embedding_failed" else "engine_unavailable",
+                kind="embedding_failed" if code == "embedding_failed" else "engine_unavailable",
             )
 
         if attempt == max_retries:

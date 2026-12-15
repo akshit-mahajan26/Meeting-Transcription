@@ -3,13 +3,21 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, SecretStr, field_validator
 
 
 class ConnectRequest(BaseModel):
     password: SecretStr
     api_key: SecretStr
     sync_project: str | None = None
+
+    @field_validator("api_key")
+    @classmethod
+    def _not_blank(cls, value: SecretStr) -> SecretStr:
+        key = value.get_secret_value().strip()
+        if not key:
+            raise ValueError("An API key is required.")
+        return SecretStr(key)
 
 
 class DisconnectRequest(BaseModel):

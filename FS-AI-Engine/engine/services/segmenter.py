@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import math
 import re
@@ -6,10 +7,16 @@ from collections import Counter
 
 from ..core.config import Settings, get_settings
 from ..models.schemas import SpeakerTurn, TopicSegment
-from ..prompts import build_topic_title_prompt
+from ..prompts import TOPIC_HEADINGS_SCHEMA, build_topic_titles_prompt
 from .llm_client import LLMClient, llm_client_instance
 
 logger = logging.getLogger(__name__)
+
+# Topic headings are written for many segments in one LLM call; both limits keep a single call bounded
+TITLE_BATCH_SIZE = 25
+TITLE_EXCERPT_CHARS = 400
+TITLE_TIMEOUT_SECONDS = 60.0
+TITLE_MAX_TOKENS = 2000  # a full batch of headings is about 700; a cut-off reply loses all of them
 
 # Standard English stopwords to filter during lexical vectorization
 STOPWORDS = {
@@ -43,7 +50,7 @@ class TopicSegmenter:
     2. Identifies candidate boundaries where topic similarity drops.
     3. Confirms boundary intent, suppressing splits on short counter-questions or momentary tangents.
     4. Enforces segment size bounds (min_turns_per_segment, max_turns_per_segment).
-    5. Leverages LLM to synthesize concise, informative 5-to-6 word executive headings for each topic.
+    5. Leverages LLM to synthesize concise, informative 5-to-6 word executive headings, many topics per call.
     6. Produces validated TopicSegment models conforming to mtg_<id>_seg_<NN>.
     """
 
@@ -118,7 +125,8 @@ class TopicSegmenter:
         max_turns = self.max_turns
 
         if len(turns) <= min_turns:
-            return [await self._build_segment_async(meeting_id, 1, turns, confidence=1.0)]
+            title = (await self._generate_titles_async([turns]))[0]
+            return [self._build_segment(meeting_id, 1, turns, title, confidence=1.0)]
 
         turn_tokens = [self._tokenize(t.text) for t in turns]
 
@@ -180,28 +188,21 @@ class TopicSegmenter:
             else:
                 segment_defs.append((seg_counter, trailing_turns, 0.85))
 
-        # Build segments concurrently with bounded semaphore (6 workers) for high throughput
-        sem = asyncio.Semaphore(6)
+        titles = await self._generate_titles_async([s_turns for _, s_turns, _ in segment_defs])
+        return [
+            self._build_segment(meeting_id, s_idx, s_turns, title, confidence=s_conf)
+            for (s_idx, s_turns, s_conf), title in zip(segment_defs, titles, strict=True)
+        ]
 
-        async def _build_bounded(s_idx: int, s_turns: list[SpeakerTurn], s_conf: float) -> TopicSegment:
-            async with sem:
-                return await self._build_segment_async(meeting_id, s_idx, s_turns, confidence=s_conf)
-
-        segments = await asyncio.gather(*[
-            _build_bounded(s_idx, s_turns, s_conf)
-            for s_idx, s_turns, s_conf in segment_defs
-        ])
-
-        return list(segments)
-
-    async def _build_segment_async(
+    def _build_segment(
         self,
         meeting_id: str,
         segment_index: int,
         segment_turns: list[SpeakerTurn],
+        title: str,
         confidence: float = 1.0,
     ) -> TopicSegment:
-        """Construct a validated TopicSegment with async LLM heading generation."""
+        """Construct a validated TopicSegment."""
         clean_meeting_id = re.sub(r"[^a-zA-Z0-9_\-]", "_", meeting_id.strip())
         segment_id = f"mtg_{clean_meeting_id}_seg_{segment_index:02d}"
 
@@ -210,7 +211,6 @@ class TopicSegmenter:
         duration = round(max(0.0, end_time - start_time), 2)
 
         key_speakers = list(dict.fromkeys(t.speaker_name for t in segment_turns))
-        title = await self._generate_title_async(segment_turns)
         summary = self._generate_summary(segment_turns)
 
         return TopicSegment(
@@ -228,35 +228,54 @@ class TopicSegmenter:
             boundary_confidence=max(0.1, min(1.0, confidence)),
         )
 
-    async def _generate_title_async(self, turns: list[SpeakerTurn]) -> str:
+    async def _generate_titles_async(self, segments: list[list[SpeakerTurn]]) -> list[str]:
         """
-        Synthesize an understandable, executive-level 5-to-6 word topic heading summarizing the discussion.
+        One heading per segment, TITLE_BATCH_SIZE segments to an LLM call. A segment the model gives no usable
+        heading for, including every segment of a failed call, gets the heading built from its own text.
         """
-        sample_text = "\n".join([f"{t.speaker_name}: {t.text}" for t in turns])[:1000]
-        prompt = build_topic_title_prompt(excerpt=sample_text)
+        titles: list[str] = []
+        for start in range(0, len(segments), TITLE_BATCH_SIZE):
+            batch = segments[start : start + TITLE_BATCH_SIZE]
+            written = await self._request_titles(batch)
+            titles += [written.get(n) or self._generate_fallback_title(turns) for n, turns in enumerate(batch, 1)]
+        return titles
+
+    async def _request_titles(self, batch: list[list[SpeakerTurn]]) -> dict[int, str]:
+        """Usable headings by the segment's number in the batch (from 1); empty when the call fails."""
+        excerpts = [
+            (n, "\n".join(f"{t.speaker_name}: {t.text}" for t in turns)[:TITLE_EXCERPT_CHARS])
+            for n, turns in enumerate(batch, 1)
+        ]
         try:
-            raw_title = await asyncio.wait_for(
+            reply = await asyncio.wait_for(
                 self.llm_client.generate_chat_completion(
-                    messages=prompt,
+                    messages=build_topic_titles_prompt(excerpts=excerpts),
                     model=self.llm_model,
-                    max_tokens=30,
+                    max_tokens=TITLE_MAX_TOKENS,
                     temperature=0.2,
                     purpose="ingest",
+                    response_format={"type": "json_schema", "json_schema": {"name": "headings", "schema": TOPIC_HEADINGS_SCHEMA}},
                 ),
-                timeout=10.0,
+                timeout=TITLE_TIMEOUT_SECONDS,
             )
-            cleaned = raw_title.strip().strip('"').strip("'").strip()
-            cleaned = re.sub(r"^(Topic Heading|Title|Topic|Chapter):\s*", "", cleaned, flags=re.IGNORECASE).strip()
-            cleaned = cleaned.strip('"').strip("'").strip(".").strip()
-            words = cleaned.split()
-            if 3 <= len(words) <= 10:
-                if len(words) > 6:
-                    cleaned = " ".join(words[:6])
-                return cleaned
+            headings: dict[int, str] = {}
+            for entry in json.loads(reply)["headings"]:
+                if isinstance(entry, dict) and isinstance(entry.get("segment"), int):  # one bad entry costs only itself
+                    if title := self._clean_title(str(entry.get("heading") or "")):
+                        headings[entry["segment"]] = title
+            return headings
         except Exception as exc:
-            logger.warning(f"LLM topic title generation failed ({exc}). Using heuristic summary title.")
+            logger.warning(f"LLM topic headings failed for {len(batch)} segments ({exc}). Using text-built headings.")
+            return {}
 
-        return self._generate_fallback_title(turns)
+    @staticmethod
+    def _clean_title(raw: str) -> str:
+        """The heading without quotes or prefixes, at most 6 words; empty when it is not 3 to 10 words."""
+        cleaned = raw.strip().strip('"').strip("'").strip()
+        cleaned = re.sub(r"^(Topic Heading|Title|Topic|Chapter):\s*", "", cleaned, flags=re.IGNORECASE).strip()
+        cleaned = cleaned.strip('"').strip("'").strip(".").strip()
+        words = cleaned.split()
+        return " ".join(words[:6]) if 3 <= len(words) <= 10 else ""
 
     def _generate_fallback_title(self, turns: list[SpeakerTurn]) -> str:
         """Generate a meaningful 5-to-6 word descriptive heading without vague 'X & Y & Z' formatting."""

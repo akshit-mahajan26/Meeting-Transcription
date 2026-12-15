@@ -75,6 +75,9 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("RETRIEVAL_CANDIDATE_LIMIT", "retrieval_candidate_limit"),
     )
 
+    # Turns one search hands to the model, best score first
+    retrieval_top_k: int = Field(default=8, ge=1, validation_alias=AliasChoices("RETRIEVAL_TOP_K", "retrieval_top_k"))
+
     # Segmentation Parameters
     topic_similarity_threshold: float = Field(
         default=0.55,

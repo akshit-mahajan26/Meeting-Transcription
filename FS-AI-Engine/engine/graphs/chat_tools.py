@@ -1,7 +1,7 @@
 """
 FS-AI-Engine/graphs/chat_tools.py
 =================================
-The three tools of the chat agent: search_transcripts, list_records and get_stats (described to the model
+The tools of the chat agent: search_transcripts, list_records, get_stats and get_meeting_summary (described to the model
 in prompts.AGENT_TOOLS). Each fetches only what it was asked for: the database filters, counts, sorts and
 limits. The account and the user's meeting/project selection are added to every query from the request state;
 no tool input can change them. Only fixed text is put into the SQL; every value is a bound parameter.
@@ -21,25 +21,19 @@ from ..core.database import AsyncSessionLocal
 from .chat_query import ChatState
 from .chat_records import _unscope_proj, format_meeting_date, resolve_day
 from .chat_retrieval import embed_query_node, vector_retrieval_node
-
-MAX_ROWS = 100
-MAX_NAMES = 50  # recorded speakers listed when a name matches nobody
-
-# meetings.date holds ISO strings or, in older rows, epoch milliseconds (or seconds)
-_NUMERIC = r"m.date ~ '^[0-9]+(\.[0-9]+)?$'"
-_NUMBER = "NULLIF(CAST(m.date AS numeric), 0)"
-_HELD = (
-    f"CASE WHEN {_NUMERIC} THEN to_timestamp(CASE WHEN {_NUMBER} > 100000000000 THEN {_NUMBER} / 1000 "
-    f"ELSE {_NUMBER} END) WHEN m.date ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}' THEN CAST(m.date AS timestamptz) END"
+from .chat_stats import StatsTool
+from .chat_tool_common import (
+    _HELD,
+    _NO_SUMMARY,
+    _SPEAKER,
+    _TITLE,
+    _TURNS_OF_M,
+    MAX_NAMES,
+    MAX_ROWS,
+    MAX_SUMMARIES,
+    SUMMARY_MAX_CHARS,
+    ToolError,
 )
-_MONTH = f"COALESCE(to_char({_HELD}, 'YYYY-MM'), 'no date')"
-_SPEAKER = "COALESCE(t.metadata->>'speaker', t.speaker_name, 'Unknown')"
-_TITLE = "COALESCE(NULLIF(trim(m.title), ''), m.id)"
-_TURNS_OF_M = "FROM speaker_turns t WHERE t.meeting_id = m.id AND t.user_id = :u_id"
-
-
-class ToolError(ValueError):
-    """A tool input that cannot be used; the message is sent back to the model."""
 
 
 class SearchUnavailableError(RuntimeError):
@@ -55,7 +49,7 @@ def _like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-class Toolbox:
+class Toolbox(StatsTool):
     """Runs the tool calls of one question and keeps the excerpts they returned, numbered once for all calls."""
 
     def __init__(self, state: ChatState) -> None:
@@ -81,6 +75,7 @@ class Toolbox:
             "search_transcripts": self.search_transcripts,
             "list_records": self.list_records,
             "get_stats": self.get_stats,
+            "get_meeting_summary": self.get_meeting_summary,
         }.get(name)
         try:
             if tool is None:
@@ -185,22 +180,58 @@ class Toolbox:
                 return p["name"]
         return project_id or "Unassigned"
 
-    @staticmethod
-    def _missing_note(total: int, missing: int) -> str:
-        return f"\nNote: {missing} of {total} meetings in scope have no transcript." if missing else ""
+    async def _missing_note(self, total: int, missing: int, narrowed: bool = False) -> str:
+        """One note for what an answer cannot cover: meetings without a transcript, failed ones and queued ones."""
+        parts = [f"{missing} of {total} meetings in scope have no transcript"] if missing else []
+        # A call narrowed to chosen meetings or dates that found some is not about the unprocessed ones.
+        # They are not filtered by date here: an unprocessed meeting may not have one.
+        if not self.state.get("meeting_id") and not (narrowed and total):
+            params: dict[str, Any] = {"u_id": self.state["user_id"]}
+            project = ""
+            if self.state.get("project_id"):
+                project, params["project_id"] = " AND project_id = :project_id", self.state["project_id"]
+            rows = await self._query(
+                "SELECT count(*) FILTER (WHERE status = 'FAILED' AND ingest_requested_at IS NULL), "
+                "count(*) FILTER (WHERE status = 'QUEUED' OR (status = 'FAILED' AND ingest_requested_at IS NOT NULL)) "
+                f"FROM meetings WHERE user_id = :u_id{project}",
+                params,
+            )
+            failed, queued = rows[0] if rows else (0, 0)
+            if failed:
+                parts.append(f"{failed} other meeting(s) could not be processed")
+            if queued:
+                parts.append(f"{queued} other meeting(s) are still being processed")
+        return f"\nNote: {'; '.join(parts)}. These are not covered." if parts else ""
 
     # ------------------------------------------------------------------ tools
 
-    async def search_transcripts(self, question: str, person: str | None = None, meetings: list[str] | None = None) -> str:
+    async def search_transcripts(
+        self,
+        question: str,
+        person: str | None = None,
+        meetings: list[str] | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+    ) -> str:
         person = person or self.state.get("speaker")
         speakers = await self._speakers_matching(person) if person else []
-        where, params = await self._scope(meetings)
+        # Which meetings are searched; the first that applies: the selected one, the ids given, the dates, else all
+        ids: list[str] | None = None
+        if not self.state.get("meeting_id"):
+            if meetings:
+                ids = [str(m) for m in meetings]
+            elif date_from or date_to:
+                where, params = await self._scope(date_from=date_from, date_to=date_to)
+                ids = [r[0] for r in await self._query(f"SELECT m.id FROM meetings m WHERE {where}", params)]
+                if not ids:  # retrieval reads an empty list as "no limit"
+                    return "No meetings in that date range." + await self._missing_note(0, 0)
+        where, params = await self._scope(ids)
         query: ChatState = {
             "query": str(question).strip(),
             "user_id": self.state["user_id"],
             "project_id": self.state.get("project_id"),
             "meeting_id": self.state.get("meeting_id"),
-            "meeting_ids": params.get("m_ids"),
+            "meeting_ids": ids,
             "speakers": speakers,
         }
         embedded = await embed_query_node(query)
@@ -208,8 +239,9 @@ class Toolbox:
             raise SearchUnavailableError("the question could not be embedded")
         found = (await vector_retrieval_node(query | embedded))["retrieved_chunks"]
         total, _, missing = await self._totals(where, params)
+        note = await self._missing_note(total, missing, narrowed=bool(ids))
         if not found:
-            return "No excerpts found." + self._missing_note(total, missing)
+            return "No excerpts found." + note
 
         held = await self._query(
             "SELECT m.id, m.date FROM meetings m WHERE m.user_id = :u_id AND m.id = ANY(:ids)",
@@ -235,7 +267,7 @@ class Toolbox:
         warning = ""
         if speakers and not any(c["speaker"] in speakers for c in found):
             warning = f"Note: nothing said by {', '.join(speakers)} was found; these excerpts are by other people.\n"
-        return warning + "\n---\n".join(lines) + self._missing_note(total, missing)
+        return warning + "\n---\n".join(lines) + note
 
     async def list_records(
         self,
@@ -253,7 +285,8 @@ class Toolbox:
         if type == "projects" and title:
             raise ToolError("title applies to meetings only")
         where, params = await self._scope(date_from=date_from, date_to=date_to)
-        note = self._missing_note(*(await self._totals(where, params))[::2]) if person else ""
+        total, _, missing = await self._totals(where, params)
+        dated = bool(date_from or date_to)
         if person:
             params["names"] = await self._speakers_matching(person)
             where += f" AND EXISTS (SELECT 1 {_TURNS_OF_M} AND {_SPEAKER} = ANY(:names))"
@@ -268,6 +301,7 @@ class Toolbox:
             projects = self.state.get("available_projects") or []
             lines = [f"- {p['name']} | status: {p.get('status')} | meetings: {counts.pop(p['name'], 0)}" for p in projects]
             lines += [f"- {name} | meetings: {n}" for name, n in counts.items()]
+            note = await self._missing_note(total, missing, narrowed=dated and bool(rows))
             return f"{len(projects)} project(s):\n" + "\n".join(lines) + note
 
         if title:
@@ -292,105 +326,29 @@ class Toolbox:
                 f"length: {f'{minutes:.0f} minutes' if minutes else 'not recorded'} | "
                 f"transcript: {'yes' if has_turns else 'no'}"
             )
+        # Nothing found after the person or title filter: an unprocessed meeting may be the one asked for
+        note = await self._missing_note(total, missing, narrowed=dated and bool(rows))
         total = rows[0][6] if rows else 0
         shown = f", first {MAX_ROWS} shown" if total > MAX_ROWS else ""
         return f"{total} meeting(s){shown}:\n" + "\n".join(lines) + note
 
-    async def get_stats(
-        self,
-        metric: str,
-        group_by: str = "person",
-        word: str | None = None,
-        person: str | None = None,
-        meetings: list[str] | None = None,
-        date_from: str | None = None,
-        date_to: str | None = None,
-    ) -> str:
-        if metric not in ("speakers", "mentions", "meetings"):
-            raise ToolError("metric must be 'speakers', 'mentions' or 'meetings'")
-        if group_by not in ("person", "meeting", "month", "project"):
-            raise ToolError("group_by must be 'person', 'meeting', 'month' or 'project'")
-        if (metric == "mentions") != bool(word):
-            raise ToolError("word is required for metric 'mentions' and not allowed otherwise")
-        where, params = await self._scope(meetings, date_from, date_to)
-        names = await self._speakers_matching(person) if person else []
-        total, minutes, missing = await self._totals(where, params)
-        note = self._missing_note(total, missing)
-        if metric == "meetings" and group_by != "person" and not person:
-            return await self._meeting_counts(group_by, where, params, total, minutes)
-        return await self._turn_counts(metric, group_by, word, names, where, params, total) + note
-
-    async def _meeting_counts(
-        self, group_by: str, where: str, params: dict[str, Any], total: int, minutes: float
-    ) -> str:
-        key = {"month": _MONTH, "project": "m.project_id", "meeting": "m.id"}[group_by]
-        extra = f", {_TITLE}, m.date" if group_by == "meeting" else ""
-        order = f"{_TITLE}, m.id LIMIT {MAX_ROWS}" if group_by == "meeting" else "1"
+    async def get_meeting_summary(self, meetings: list[str]) -> str:
+        if not isinstance(meetings, list) or len(meetings) > MAX_SUMMARIES:
+            raise ToolError(f"meetings must be a list of at most {MAX_SUMMARIES} ids from list_records")
+        where, params = await self._scope(meetings)
+        total, _, missing = await self._totals(where, params)
+        note = await self._missing_note(total, missing, narrowed=True)
         rows = await self._query(
-            f"SELECT {key}, count(*), COALESCE(sum(m.duration), 0){extra} FROM meetings m WHERE {where} "
-            f"GROUP BY {key}{extra} ORDER BY {order}",
-            params,
+            f"SELECT m.id, {_TITLE}, m.date, m.summary FROM meetings m WHERE {where} ORDER BY {_HELD}, m.id", params
         )
-        sums: dict[str, list[float]] = defaultdict(lambda: [0, 0.0])
-        for row in rows:
-            label = self._label(group_by, row[0], *row[3:])
-            sums[label][0] += row[1]
-            sums[label][1] += float(row[2])
-        lines = [f"- {k}: {n:.0f} meeting(s), {mins:.0f} minutes" for k, (n, mins) in sorted(sums.items())]
-        return f"{total} meeting(s), {minutes:.0f} minutes in total.\n" + "\n".join(lines[:MAX_ROWS])
-
-    def _label(self, group_by: str, key: str, title: str = "", held_on: str | None = None) -> str:
-        if group_by == "project":
-            return self._project_name(_unscope_proj(key))
-        if group_by == "meeting":
-            day = (format_meeting_date(held_on) or "no date")[:10]
-            return f"{title} ({day})"
-        return key
-
-    async def _turn_counts(
-        self, metric: str, group_by: str, word: str | None, names: list[str],
-        where: str, params: dict[str, Any], total: int,
-    ) -> str:
-        """Speaking time, mentions or meetings spoken in, added up by the database from the stored turns."""
-        by_person = group_by == "person"
-        keys = [_SPEAKER] if by_person else [{"month": _MONTH, "project": "m.project_id", "meeting": "m.id"}[group_by]]
-        if group_by == "meeting":
-            keys += [_TITLE, "m.date"]
-        if not by_person:
-            keys.append(_SPEAKER)
-        mentions, lateral = "0", ""
-        if word:
-            params = params | {"pattern": rf"(?<!\w){re.escape(word)}(?!\w)"}
-            lateral = "CROSS JOIN LATERAL (SELECT count(*) AS n FROM regexp_matches(t.text, :pattern, 'gi')) w "
-            mentions = "sum(w.n)"
-        if names:
-            params = params | {"names": names}
-            where += f" AND {_SPEAKER} = ANY(:names)"
-        group = ", ".join(str(i) for i in range(1, len(keys) + 1))
-        order = {"speakers": "seconds", "mentions": "mentions", "meetings": "meetings"}[metric]
-        rows = await self._query(
-            f"SELECT {', '.join(keys)}, count(*) AS turns, "
-            f"sum(greatest(t.end_time - t.start_time, 0)) AS seconds, {mentions} AS mentions, "
-            f"count(DISTINCT t.meeting_id) AS meetings, count(*) OVER () AS total_rows, "
-            f"sum({mentions}) OVER () AS total_mentions "
-            f"FROM speaker_turns t JOIN meetings m ON m.id = t.meeting_id {lateral}"
-            f"WHERE t.user_id = :u_id AND {where} GROUP BY {group} "
-            f"{'HAVING sum(w.n) > 0 ' if word else ''}ORDER BY {order} DESC, {group} LIMIT {MAX_ROWS}",
-            params,
-        )
-        lines = []
-        for row in rows:
-            *key, turns, seconds, said, spoken_in, _, _ = row
-            name = key[0] if by_person else f"{self._label(group_by, *key[:-1])} | {key[-1]}"
-            if metric == "mentions":
-                lines.append(f"- {name}: said {said} time(s)")
-            elif metric == "meetings":
-                lines.append(f"- {name}: spoke in {spoken_in} meeting(s)")
-            else:
-                lines.append(f"- {name}: {float(seconds or 0) / 60:.1f} minutes, {turns} turns, {spoken_in} meeting(s)")
-        header = f"Counted over {total} meeting(s)"
-        if metric == "mentions":
-            header += f"; {word!r} was said {int(rows[0][-1]) if rows else 0} time(s) in total"
-        if rows and rows[0][-2] > MAX_ROWS:
-            header += f"; top {MAX_ROWS} of {rows[0][-2]} rows shown"
-        return header + ":\n" + ("\n".join(lines) or "(nothing found)")
+        blocks = []
+        for meeting_id, title, held_on, summary in rows:
+            self.seen[meeting_id] = {"id": meeting_id, "title": title}
+            summary = (summary or "").strip()
+            if not summary or summary.startswith(_NO_SUMMARY):
+                summary = "no summary recorded"
+            blocks.append(
+                f"Meeting: {title} | Held on: {format_meeting_date(held_on) or 'not recorded'}\n"
+                f"Summary: {summary[:SUMMARY_MAX_CHARS]}"
+            )
+        return ("\n---\n".join(blocks) or "No meeting found.") + note

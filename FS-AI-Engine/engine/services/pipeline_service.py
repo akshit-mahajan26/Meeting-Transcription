@@ -1,6 +1,6 @@
 """
 The ingestion pipeline behind POST /api/v1/transcript/process-full:
-normalize -> tag signals -> embed turns and segment topics (concurrently) -> summarize.
+normalize -> tag signals -> embed turns -> segment topics -> summarize.
 """
 
 import asyncio
@@ -41,25 +41,15 @@ async def run_pipeline(
     # 2. Level 1 Signal Tagging
     tagged_turns = tagger.tag_turns(norm_result.turns)
 
-    # 3 & 4. Concurrent Level 1 Embedding Generation & Level 2 Topic Segmentation
-    async def _embed_turns():
-        if not tagged_turns:
-            return
-        turn_texts = [
-            f"[{_fmt_ts(t.start_time)}] {t.speaker_name}: {t.text}"
-            for t in tagged_turns
-        ]
+    # 3. Level 1 embeddings, first: a meeting that cannot be embedded fails before any chat call is spent on it
+    if tagged_turns:
+        turn_texts = [f"[{_fmt_ts(t.start_time)}] {t.speaker_name}: {t.text}" for t in tagged_turns]
         vectors = await embedding_service.generate_embeddings(turn_texts)
         for turn, vec in zip(tagged_turns, vectors, strict=True):
             turn.embedding = vec
 
-    _, segments = await asyncio.gather(
-        _embed_turns(),
-        segmenter.segment_transcript_async(
-            meeting_id=payload.meeting_id,
-            turns=tagged_turns,
-        ),
-    )
+    # 4. Level 2 topic segmentation
+    segments = await segmenter.segment_transcript_async(meeting_id=payload.meeting_id, turns=tagged_turns)
 
     # 5. Level 3 Meeting Intelligence Extraction (blocking HTTP call: run it in a thread so the event loop stays free)
     summary = await asyncio.to_thread(

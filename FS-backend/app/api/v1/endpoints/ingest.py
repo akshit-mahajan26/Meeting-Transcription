@@ -176,7 +176,7 @@ async def ingest_meeting_link(
     # 2. Queue the job for the in-process runner
     already_ingested = False
     if link_type == "FIREFLIES_DASHBOARD":
-        effective_title = payload.title or parsed_link.get("title")
+        effective_title = (payload.title or parsed_link.get("title") or "")[:255] or None  # meetings.title is 255 characters
         await run_in_threadpool(_assert_ids_available, db, user.id, identifier)  # 409 for another account's meeting
         existing = await run_in_threadpool(get_owned_meeting, db, user.id, identifier)
         already_ingested = existing is not None and existing.status == "PROCESSED"

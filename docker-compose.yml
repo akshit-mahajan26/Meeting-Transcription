@@ -9,7 +9,7 @@ services:
     image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment or in a .env file next to docker-compose.yml}
       POSTGRES_DB: ${POSTGRES_DB:-meeting_intelligence}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -25,7 +25,7 @@ services:
     build: ./FS-AI-Engine
     env_file: ./FS-AI-Engine/.env
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-meeting_intelligence}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment or in a .env file next to docker-compose.yml}@postgres:5432/${POSTGRES_DB:-meeting_intelligence}
     depends_on:
       postgres:
         condition: service_healthy
@@ -37,9 +37,11 @@ services:
     env_file: ./FS-backend/.env
     stop_grace_period: 2m  # lets in-process ingestions finish; unfinished ones resume from the meetings table
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-meeting_intelligence}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment or in a .env file next to docker-compose.yml}@postgres:5432/${POSTGRES_DB:-meeting_intelligence}
       AI_ENGINE_URL: http://engine:8001
       FORWARDED_ALLOW_IPS: 172.28.0.10
+      # Closed unless you open it: anyone who can sign up can spend your Gemini quota. Set true to create accounts, then back to false
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-false}
     depends_on:
       postgres:
         condition: service_healthy

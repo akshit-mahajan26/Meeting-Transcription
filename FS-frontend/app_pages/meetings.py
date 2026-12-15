@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 from services.meetings_api import delete_meeting, keep_meeting, set_meeting_project
-from ui.components import empty_state, page_header, pill_html, stat_tiles, turn_card
+from ui.components import empty_state, no_images, page_header, pill_html, stat_tiles, turn_card
 from ui.meeting_actions import failed_meetings, render_failed
 from ui.nav import go
 from ui.scope import set_scope
@@ -149,7 +149,7 @@ def _detail(meeting_id: str) -> None:
     )
 
     with t_summary:
-        st.markdown(summary) if summary else st.caption("No summary available for this meeting.")
+        st.markdown(no_images(summary)) if summary else st.caption("No summary available for this meeting.")
 
     with t_turns:
         f1, f2 = st.columns([3, 2])
